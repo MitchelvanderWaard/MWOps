@@ -111,6 +111,11 @@ pre { background: var(--soft); padding: 10px; overflow-x: auto; margin: 6px 0 } 
 code.cmd { background: var(--soft); padding: 2px 6px; user-select: all; display: inline-block; margin: 2px 0 }
 small, .muted, footer { color: var(--muted) } .ok { color: var(--ok) } .bad { color: var(--bad) }
 .busy { color: var(--busy); font-weight: 600 }
+.werkt { border-left: 3px solid var(--busy); padding: 2px 12px; margin: 10px 0 } .werkt h2 { margin: 4px 0 }
+.draait { display: inline-block; width: .75em; height: .75em; margin-right: .5em; border: 2px solid currentColor;
+          border-right-color: transparent; border-radius: 50%; animation: draai .9s linear infinite }
+@keyframes draai { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .draait { animation-duration: 3s } }
 label { display: block; margin: 10px 0; font-weight: 600 }
 input, select, textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 5px;
                           margin-top: 3px; color: var(--fg); background: var(--bg); border: 1px solid var(--line) }
@@ -760,6 +765,18 @@ def do_nonstop(form: dict) -> tuple[str, str]:
     else:
         work.set_nonstop(project, False)
     return "", "/"
+
+
+def working_html(project: str, ident: str, title: str, what: str) -> str:
+    """Bovenaan een pagina terwijl een sessie werkt: een draaiend teken, wat er gebeurt en hoe lang al (vanaf het
+    begin van de laatste opdracht van de pagina). De nieuwe pagina telt de tijd per seconde bij (data-sinds)."""
+    logs = sorted((RUNS / project / "_jobs").glob(f"*-{ident}.log"))
+    begin = logs[-1].name[:15] if logs else ""
+    since = duration(begin) if begin else ""
+    return (f'<div class="werkt" role="status"><h2 class="busy"><span class="draait" aria-hidden="true"></span>'
+            f'{esc(title)}</h2><p>{esc(what)}'
+            + (f' <small class="duur" data-sinds="{esc(begin)}">Bezig sinds {since}</small>' if since else "")
+            + "</p></div>")
 
 
 def job_tail(project: str, ident: str, count: int = 45) -> str:
@@ -2182,11 +2199,16 @@ def page_research(project: str, new: bool = False) -> str:
            "één fundament voor het hele project.</p>"]
     cost = f"<p><small>Kosten van dit onderzoek tot nu toe: ${float(state.get('total') or 0):.2f}</small></p>"
     if where == "loopt":
-        # Vlak na het starten staat hier nog de stand van het vorige onderzoek; die hoort er dan niet bij.
+        # Vlak na het starten staat hier nog de stand van het vorige onderzoek; die hoort er dan niet bij. Wat er nu
+        # gebeurt staat bovenaan, boven wat er na het aanmaken nog moet.
         running = state.get("status") == research.RESEARCH
-        out.append('<h2 class="busy">' + ("Het onderzoek loopt" if running else
-                                          "De sessie verkent het project of werkt de tags bij") + "</h2>"
-                   + (progress_html(state) + cost if running else ""))
+        out.insert(0, working_html(project, research.IDENT, "Het onderzoek loopt", "De sessies onderzoeken de tags; "
+                                   "hieronder de stand per tag. Deze pagina werkt zichzelf bij.") if running else
+                   working_html(project, research.IDENT, "De sessie verkent het project of werkt de tags bij",
+                                "Claude leest het project en je beschrijving en stelt daarna vragen en tags voor. Dat "
+                                "kan enkele minuten duren. Deze pagina werkt zichzelf bij; je kunt haar ook sluiten en "
+                                "later terugkomen."))
+        out.append(progress_html(state) + cost if running else "")
     elif where == "vraag":
         out.append(f'<h2 class="busy">Verkenning: wacht op jou (ronde {esc(str(state.get("asks", 1)))})</h2>'
                    f'<div class="plan">{briefing_html(state.get("briefing") or {}, state.get("questions") or [])}</div>'
@@ -2913,10 +2935,14 @@ def page_setup(project: str) -> str:
     cost = f"<p><small>Kosten van deze opzet tot nu toe: ${float(state.get('total') or 0):.2f}</small></p>"
     if where == "loopt" and state.get("proef"):
         read = bootstrap.read_concept(outdir) if outdir else None
-        out.append('<h2 class="busy">De voorgestelde poort draait op de code zoals die nu is</h2>'
-                   + (trial_html(outdir, state, read[0], live=True) if read else ""))
+        out.insert(0, working_html(project, bootstrap.IDENT, "De voorgestelde poort draait op de code zoals die nu is",
+                                   "Hieronder de stand per stap. Deze pagina werkt zichzelf bij."))
+        out.append(trial_html(outdir, state, read[0], live=True) if read else "")
     elif where == "loopt":
-        out.append('<h2 class="busy">De sessie stelt de opzet op of werkt hem bij</h2>')
+        out.insert(0, working_html(project, bootstrap.IDENT, "De sessie stelt de opzet op of werkt hem bij",
+                                   "Claude leest het project en stelt CLAUDE.md, de poort, de rest van het profiel en de "
+                                   "eerste epics voor. Dat kan enkele minuten duren. Deze pagina werkt zichzelf bij; je "
+                                   "kunt haar ook sluiten en later terugkomen."))
     elif where == "vraag":
         read = bootstrap.read_concept(outdir) if outdir else None
         kind = state.get("soort") or bootstrap.SETUP

@@ -164,6 +164,10 @@ label.chk input { margin-top: 4px } .sub { margin: 2px 0 8px 24px; color: var(--
 .row details { flex-basis: 100%; color: var(--mut) }
 .top button.s { min-height: 0; padding: 2px 11px; border: 0; border-radius: 999px; font: 600 13px/1.4 var(--f) }
 .tabbar { display: none } .s .sm { display: none }
+.werkt { border: 1px solid var(--hlln); border-radius: 8px; background: var(--hlbg); padding: 12px 16px;
+         margin: 0 0 18px } .werkt h2 { margin: 0 0 6px; border: 0; color: var(--hlt) } .werkt p { margin: 0 }
+.werkt .duur { color: var(--mut); white-space: nowrap; font-variant-numeric: tabular-nums }
+button .draait { margin-right: 8px }
 @media (max-width: 760px) {
   .s .lg { display: none } .s .sm { display: inline }
   .top { column-gap: 8px } .top .crumb { flex-basis: 0; min-width: 0; overflow: hidden; white-space: nowrap }
@@ -238,6 +242,31 @@ knop.addEventListener('click', () => {
   zet();
 });
 zet();
+// Terwijl een sessie werkt: de tijd sinds het begin per seconde (de pagina zelf zegt hele minuten).
+setInterval(() => {
+  document.querySelectorAll('[data-sinds]').forEach(el => {
+    const m = /^(\\d{4})(\\d\\d)(\\d\\d)-(\\d\\d)(\\d\\d)(\\d\\d)$/.exec(el.dataset.sinds);
+    if (!m) return;
+    const s = Math.max(0, Math.floor((Date.now() - new Date(m[1], m[2] - 1, m[3], m[4], m[5], m[6])) / 1000));
+    el.textContent = 'Running for ' + (s >= 60 ? Math.floor(s / 60) + ' min ' : '') + (s % 60) + ' s';
+  });
+}, 1000);
+// Een formulier dat iets start of opslaat: de knop laat meteen zien dat de pagina bezig is, tot de volgende pagina
+// er is. Pas na het versturen uitgeschakeld, anders gaat de naam en waarde van de knop niet mee.
+document.addEventListener('submit', e => {
+  const f = e.target;
+  if (e.defaultPrevented || f.target || (f.getAttribute('method') || '').toLowerCase() !== 'post') return;
+  const knop = e.submitter || f.querySelector('button:not([type=button])');
+  setTimeout(() => {
+    f.querySelectorAll('button:not(:disabled)').forEach(b => { b.disabled = true; b.dataset.uit = '1'; });
+    if (knop) { knop.dataset.was = knop.innerHTML; knop.innerHTML = '<span class="draait" aria-hidden="true"></span>Working…'; }
+  }, 0);
+});
+addEventListener('pageshow', e => {
+  if (!e.persisted) return;
+  document.querySelectorAll('button[data-was]').forEach(b => { b.innerHTML = b.dataset.was; delete b.dataset.was; });
+  document.querySelectorAll('button[data-uit]').forEach(b => { b.disabled = false; delete b.dataset.uit; });
+});
 const doel = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
 if (doel && doel.tagName === 'DETAILS') { doel.open = true; doel.scrollIntoView(); }
 // Ask als la: een vraagteken (een link naar /vraag) opent het gesprek naast de pagina waar je bent. Op een telefoon
@@ -1609,6 +1638,20 @@ WORDS = (
     ("x", ">Terug naar het gesprek</a>", ">Back to the conversation</a>"),
     ("x", ">Terug naar de opzet</a>", ">Back to the setup</a>"),
     ("x", "<h2>Laatste uitvoer</h2>", "<h2>Last output</h2>"), ("t", "Kies een project:", "Pick a project:"),
+    # bovenaan terwijl een sessie werkt (ui.working_html)
+    ("r", r">Bezig sinds (\d+) min<", r">Running for \1 min<"),
+    ("x", "De sessies onderzoeken de tags; hieronder de stand per tag. Deze pagina werkt zichzelf bij.",
+     "The sessions research the tags; below is the state per tag. This page updates by itself."),
+    ("x", "Claude leest het project en je beschrijving en stelt daarna vragen en tags voor. Dat kan enkele minuten "
+     "duren. Deze pagina werkt zichzelf bij; je kunt haar ook sluiten en later terugkomen.",
+     "Claude is reading the project and your description, and will then propose questions and tags. This can take a "
+     "few minutes. This page updates by itself; you can also close it and come back later."),
+    ("x", "Claude leest het project en stelt CLAUDE.md, de poort, de rest van het profiel en de eerste epics voor. Dat "
+     "kan enkele minuten duren. Deze pagina werkt zichzelf bij; je kunt haar ook sluiten en later terugkomen.",
+     "Claude is reading the project and will propose CLAUDE.md, the gate, the rest of the profile and the first epics. "
+     "This can take a few minutes. This page updates by itself; you can also close it and come back later."),
+    ("x", "Hieronder de stand per stap. Deze pagina werkt zichzelf bij.",
+     "Below is the state per step. This page updates by itself."),
     ("x", "Dit start een sessie die het project leest. Doorgaan?", GO_ON),
     ("x", "standaard uit het profiel", "default of the profile"), ("r", r">standaard: ", ">default: "),
     ("t", "Extra documenten (mag leeg)", "Extra documents (optional)"),
