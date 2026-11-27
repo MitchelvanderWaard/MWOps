@@ -115,6 +115,7 @@ small, .muted, footer { color: var(--muted) } .ok { color: var(--ok) } .bad { co
 .draait { display: inline-block; width: .75em; height: .75em; margin-right: .5em; border: 2px solid currentColor;
           border-right-color: transparent; border-radius: 50%; animation: draai .9s linear infinite }
 @keyframes draai { to { transform: rotate(360deg) } }
+.uitgang { border-left: 3px solid var(--link); padding: 6px 12px; background: var(--soft) }
 @media (prefers-reduced-motion: reduce) { .draait { animation-duration: 3s } }
 label { display: block; margin: 10px 0; font-weight: 600 }
 input, select, textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 5px;
@@ -2007,14 +2008,22 @@ def tags_form(project: str, state: dict) -> str:
         rows.append([f'<label style="margin:0"><input type="checkbox" name="tag{number}" checked>{number}. '
                      f'{esc(tag["naam"])}</label>', detail])
     cost = research.cost_text(load_profile(project), len(tags), depth)
+    exit_hint = ""
+    if rows:
+        exit_hint = ('<p class="uitgang">' + (
+            "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; zijn de tags "
+            "goed, druk dan op <b>Start het onderzoek naar de aangevinkte tags</b>. Daarmee stopt de vragenronde; "
+            "de tags blijven zoals ze nu staan." if state.get("questions") else
+            "De sessie heeft geen vragen meer: de tags zijn klaar. Druk op <b>Start het onderzoek naar de "
+            "aangevinkte tags</b> om de vragenronde te beëindigen en het onderzoek te beginnen.") + "</p>")
     return ('<form method="post" action="/onderzoek" enctype="multipart/form-data">' + hidden(project=project)
             + "<h3>Voorgestelde tags</h3>"
             + (table(["Tag", "Afbakening, waarom en de vragen voor het onderzoek"], rows) if rows else
                "<p>De sessie stelde nog geen tags voor. Beantwoord eerst haar vragen.</p>")
             + "<label>Je reactie: antwoorden op de vragen, tags die erbij of eraf moeten, een andere afbakening"
             '<textarea name="tekst" rows="7"></textarea></label>' + docs_input("Extra documenten (mag leeg)")
-            + '<p><button name="doe" value="verder">Stuur en laat de tags bijwerken</button> '
-            + ('<button name="doe" value="start" onclick="return confirm(\'Het onderzoek starten naar de aangevinkte '
+            + exit_hint + '<p><button name="doe" value="verder">Stuur en laat de tags bijwerken</button> '
+            + ('<button name="doe" value="start" class="go" onclick="return confirm(\'Het onderzoek starten naar de aangevinkte '
                'tags? Elke sessie kost tokens.\')">Start het onderzoek naar de aangevinkte tags</button> ' if rows
                else "")
             + '<button name="doe" value="stop" onclick="return confirm(\'Dit gesprek afsluiten zonder onderzoek?\')">'
@@ -2739,9 +2748,18 @@ def trial_html(outdir: Path | None, state: dict, concept: dict, live: bool = Fal
             + f"<p><small>Proef van {esc(when(str(trial.get('tijd', ''))))}.</small></p>")
 
 
-def setup_reply_form(project: str, concept: dict | None = None, state: dict | None = None) -> str:
+def setup_reply_form(project: str, concept: dict | None = None, state: dict | None = None,
+                     questions: list | None = None) -> str:
     """Het formulier onder een voorstel. Met 'concept' en 'state' (de opzet zelf, geen volgende fase): de knop om
-    de poort te proberen, en voor elke stap die daarbij zakte een vinkje om hem als bekende fout te merken."""
+    de poort te proberen, en voor elke stap die daarbij zakte een vinkje om hem als bekende fout te merken.
+    'questions': de open vragen van een volgende fase (bij de opzet staan ze in 'concept')."""
+    asked = (concept or {}).get("questions") if questions is None else questions
+    exit_hint = ('<p class="uitgang">' + (
+        "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; is het voorstel goed, "
+        "druk dan op <b>Keur goed en laat het schrijven</b>. Daarmee stopt de vragenronde; open vragen blijven zoals "
+        "het voorstel ze nu invult." if asked else
+        "De sessie heeft geen vragen meer: het voorstel is klaar. Druk op <b>Keur goed en laat het schrijven</b> om "
+        "de vragenronde te beëindigen en de epics te laten aanmaken.") + "</p>")
     steps = (concept or {}).get("gate") or []
     trial = bootstrap.trial_of(state or {}, concept) if steps else None
     bad = [s for s in (trial or {}).get("stappen") or [] if not s["ok"]]
@@ -2763,9 +2781,9 @@ def setup_reply_form(project: str, concept: dict | None = None, state: dict | No
     return ('<form method="post" action="/opzet" enctype="multipart/form-data">' + hidden(project=project)
             + "<label>Je reactie: antwoorden op de vragen, wat er anders moet (een andere poort, een epic erbij of "
             'eraf, iets in CLAUDE.md)<textarea name="tekst" rows="7"></textarea></label>'
-            + docs_input("Extra documenten (mag leeg)") + marks
+            + docs_input("Extra documenten (mag leeg)") + marks + exit_hint
             + '<p><button name="doe" value="verder">Stuur en laat het voorstel bijwerken</button> '
-            '<button name="doe" value="akkoord" onclick="return confirm(\'Goedkeuren? De harness schrijft CLAUDE.md, '
+            '<button name="doe" value="akkoord" class="go" onclick="return confirm(\'Goedkeuren? De harness schrijft CLAUDE.md, '
             "de velden in het profiel en de epics, voor zover ze er nog niet zijn. Er start geen sessie.')\">Keur goed "
             "en laat het schrijven</button> " + try_button +
             '<button name="doe" value="stop" onclick="return confirm(\'Stoppen zonder iets te schrijven?\')">Stop '
@@ -2952,7 +2970,7 @@ def page_setup(project: str) -> str:
                        f'{esc(str(state.get("asks", 1)))})</h2><div class="plan">'
                        + concept_html(project, read[0], read[1], bootstrap.writes(profile, read[0], kind), nr,
                                       "" if nr else trial_html(outdir, state, read[0]))
-                       + "</div>" + (setup_reply_form(project) if nr else
+                       + "</div>" + (setup_reply_form(project, questions=read[0].get("questions")) if nr else
                                      setup_reply_form(project, read[0], state)) + cost)
         else:
             out.append('<p class="bad">Het voorstel is niet te lezen.</p>')

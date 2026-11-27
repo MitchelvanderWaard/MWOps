@@ -1701,6 +1701,14 @@ WORDS = (
     ("x", "<th>Afbakening, waarom en de vragen voor het onderzoek</th>", "<th>Scope, why and the questions</th>"),
     ("t", "De sessie stelde nog geen tags voor.", "The session proposed no tags yet. Answer its questions first."),
     ("t", "Je reactie: antwoorden op de vragen, tags die erbij", "Your reply: answers, tags to add or drop, a different scope"),
+    ("x", "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; zijn de tags goed, "
+     "druk dan op <b>Start het onderzoek naar de aangevinkte tags</b>. Daarmee stopt de vragenronde; de tags blijven "
+     "zoals ze nu staan.", "You do not have to answer every question. Answer what matters to you and send it; when "
+     "the tags are right, press <b>Research the ticked tags</b>. That ends the questions; the tags stay as they are "
+     "now."),
+    ("x", "De sessie heeft geen vragen meer: de tags zijn klaar. Druk op <b>Start het onderzoek naar de aangevinkte "
+     "tags</b> om de vragenronde te beëindigen en het onderzoek te beginnen.", "The session has no more questions: "
+     "the tags are ready. Press <b>Research the ticked tags</b> to end the questions and start the research."),
     ("x", ">Stuur en laat de tags bijwerken</button>", ">Send and update the tags</button>"),
     ("x", ">Start het onderzoek naar de aangevinkte tags</button>", ">Research the ticked tags</button>"),
     ("x", ">Stop zonder onderzoek</button>", ">Stop without research</button>"),
@@ -1892,6 +1900,15 @@ WORDS = (
     ("x", "<h3>Wat goedkeuren niet schrijft</h3>", "<h3>What approving does not write</h3>"),
     ("t", "Je reactie: antwoorden op de vragen, wat er anders moet", "Your reply: answers, what should be different "
      "(another gate, an epic more or less, something in CLAUDE.md)"),
+    ("x", "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; is het voorstel "
+     "goed, druk dan op <b>Keur goed en laat het schrijven</b>. Daarmee stopt de vragenronde; open vragen blijven "
+     "zoals het voorstel ze nu invult.", "You do not have to answer every question. Answer what matters to you and "
+     "send it; when the proposal is right, press <b>Approve and have it written</b>. That ends the questions; open "
+     "questions stay as the proposal fills them in now."),
+    ("x", "De sessie heeft geen vragen meer: het voorstel is klaar. Druk op <b>Keur goed en laat het schrijven</b> "
+     "om de vragenronde te beëindigen en de epics te laten aanmaken.", "The session has no more questions: the "
+     "proposal is ready. Press <b>Approve and have it written</b> to end the questions and have the epics "
+     "created."),
     ("x", ">Stuur en laat het voorstel bijwerken</button>", ">Send and update the proposal</button>"),
     ("x", ">Keur goed en laat het schrijven</button>", ">Approve and have it written</button>"),
     ("x", ">Stop zonder iets te schrijven</button>", ">Stop without writing anything</button>"),

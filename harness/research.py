@@ -227,7 +227,7 @@ def explore_prompt(profile: dict, request: str, files: list[Path], known: list[d
         "- `questions`: what the owner has to tell you or decide before the topics are right: what the product must "
         "do, for whom, at what scale, hard constraints (platform, budget, choices already made). For each one give "
         "the options and the one you recommend. At most 7, the most important first. Ask only what changes which "
-        "topics get researched or how they are scoped; do not ask what the research itself will answer.\n"
+        "topics get researched or how they are scoped; do not ask what the research itself will answer." " Leave `questions` empty when nothing open would change the topics: an empty list tells the owner the tags are ready to start. Never ask again what the owner already answered, and do not add smaller follow-up questions just to fill the list.\n"
         "- `tags`: the topics you propose. Always fill this in, also in the first round, with your best proposal so "
         "far. For each tag:\n"
         "  - `naam`: a short name of one to three words, like \"multiplayer\" or \"save system\".\n"
@@ -254,7 +254,8 @@ def reply_prompt(text: str, new_files: list[Path]) -> str:
         ("New documents from the owner (read them):\n" + planner.doc_lines(new_files)) if new_files else "",
         "Take in their answers, read the new documents, and change the tags the way they ask. Then answer with "
         "status \"briefing\", updated to everything you know now, with the full list of tags; it replaces your "
-        "previous briefing.",
+        "previous briefing. Ask a new question only when their reply opened a decision that changes the topics; "
+        "otherwise leave `questions` empty.",
     ]))
 
 
