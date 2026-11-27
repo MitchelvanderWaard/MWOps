@@ -728,12 +728,19 @@ def page_work(project: str, show: str = "") -> str:
 
 
 def page_more(project: str) -> str:
-    """Op een telefoon: wat niet in de balk onderaan past."""
+    """Op een telefoon: wat niet in de balk onderaan past. Zonder project blijft alleen het toevoegen ervan over."""
     items = [("Knowledge", ui.research_url(project)), ("Blueprint", ui.setup_url(project)),
-             ("Evals and costs", f"/evals?project={quote(project)}"), ("Settings", f"/instellingen?project={quote(project)}"),
-             ("Add a project", "/project")]
+             ("Evals and costs", f"/evals?project={quote(project)}"),
+             ("Settings", f"/instellingen?project={quote(project)}")] if project else []
+    items.append(("Add a project", "/project"))
     return ("".join(f'<div class="row"><a class="what" href="{esc(url)}">{esc(label)}</a></div>' for label, url in items)
             + '<p><button id="modus2" onclick="document.getElementById(\'modus\').click()">Light or dark mode</button></p>')
+
+
+def page_no_project() -> str:
+    """Een verse installatie heeft nog geen project: de pagina's die er een nodig hebben, wijzen naar het toevoegen."""
+    return ('<p>There is no project yet. A project is a folder with code that sessions may work on.</p>'
+            '<p><a href="/project">Add a project</a></p>')
 
 
 # --- een ticket: bovenaan de ene handeling die nu aan de orde is, daaronder tabbladen, ernaast de sessie -----------
@@ -2224,7 +2231,9 @@ class Handler(ui.Handler):
                 link = f'<p><a href="{esc(where)}">Back to the conversation</a></p>' if where else ""
                 return self.page("Ask", f'<p class="bad">{esc(error)}</p>{link}', 400)
             return self.page("Started", "", 303, location=where)
-        if not post and path == "/evals" and project:
+        if not post and path == "/evals":
+            if not project:
+                return self.page("Evals and costs", page_no_project())
             if query.get("project") not in ui.projects():
                 return self.page("Evals", "", 303, location=f"/evals?project={quote(project)}")
             return self.page(f"Evals and costs · {project}", page_evals(project))
@@ -2246,7 +2255,8 @@ class Handler(ui.Handler):
                 return self.page("Work", page_work(project, query.get("show", "")), refresh=True)
             if project:
                 return self.page("Work", "", 303, location=work_url(project))
-        if not post and path == "/more" and project:
+            return self.page("Work", page_no_project())
+        if not post and path == "/more":
             return self.page("More", page_more(project))
         self.ctx["old"] = True
         return super().route(path, query, form, post)
