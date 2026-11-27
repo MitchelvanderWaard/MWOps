@@ -2560,6 +2560,68 @@ On 22 November 2026 in a separate copy of the harness.
 
 **Not tested:** the page in a real browser; a real phase after the previous one has really been built; Opus.
 
+## A project folder that already has work in it
+
+Since 27 November 2026. A project does not have to start empty: *Add a project* (and the command `project`)
+takes a folder in which someone was already working. Until then everything after the form assumed an empty
+start. Now the harness looks at the folder first (`harness/survey.py`), without a session and without writing
+anything:
+
+- whether there is anything in it (the folder `.git` does not count), and the first names at the top level;
+- whether it is a git repository, on which branch, whether it has commits, and whether its remote `origin` is on
+  GitHub (a name or password in the address of the remote is left out);
+- whether there already is a `CLAUDE.md`;
+- which files are changed or new and not committed.
+
+There is no separate import: it is the same form and the same setup, which behave differently when the folder
+is not empty.
+
+### What changes for such a folder
+
+- **You see what was found.** The command `project` prints it; the page shows it right after creating the
+  project and above the form *Start the setup*.
+- **The setup starts from what is there.** The session gets another prompt (`existing_prompt` in
+  `harness/bootstrap.py`) with the facts above: it reads the README, the documents and the code, describes what
+  the product can do today, and plans from there. The blueprint then says *what is there today* instead of what
+  the first version can do, and phase 1 is the next usable step, not a start from nothing. A rewrite or another
+  technology may only come back as a question to you. For an empty folder the prompt is word for word the old
+  one.
+- **The gate comes from the project.** The session is told to use the checks the project already has, the way
+  its scripts or CI configuration run them, and to name in the assumptions every command it could not confirm
+  and every check it expects to fail on the code as it is. If the project has no automated check at all, the
+  first epic adds one: tests of behaviour that exists today.
+- **An existing `CLAUDE.md` stays, and you see the difference.** The harness never overwrites it. The proposal
+  shows the difference between your file and the proposed text; after approval the page keeps showing it, with
+  a link to the whole proposal in the log folder of the setup. You take over what you want yourself.
+- **Uncommitted work is named.** At creation, above the setup form, and on *Work* until the first ticket has
+  run, the page lists what is not committed. A ticket that touches such a file is not committed automatically
+  (see *Commits*); with `run_workspace: worktree` a ticket does not see those changes at all. After the
+  first ticket every run keeps track itself of what was already changed beforehand. The list also names what the
+  setup wrote itself (`docs/blauwdruk.md`).
+
+### What it does not do
+
+- It does not run the proposed gate against the code. Whether the gate passes on the code as it is, you see at
+  the first ticket, or with `python harness/harness.py gate --project <name>`. Running it at the proposal, and
+  marking checks that already fail, is planned.
+- It does not read issues from GitHub. The harness only notes that the repository is on GitHub; handing a
+  backlog to the setup is done with documents for now.
+- It does not commit, stash or change anything in the folder. Only approving the setup writes, and never over
+  something that exists.
+- The state of the folder is kept for 20 seconds, so a commit you just made can take that long to disappear from
+  the page.
+
+### Tested
+
+27 November 2026, in a separate copy with a stand-in `claude` (no real session): a test script with
+46 checks. Folders: empty, a repository with commits and its own `CLAUDE.md` and uncommitted work, files
+without git, `git init` without commits, a clean repository, and a folder with more than 200 files. Checked
+among other things: a password in the address of the remote appears nowhere; the prompt for an empty folder is
+byte for byte the one from before this change; a reply keeps the proposal an existing-work proposal; approving
+leaves `CLAUDE.md` and the owner's uncommitted change untouched; nothing in a folder changes before approval.
+The existing test script of the setup gave the same results before and after. Not tested: a real
+session on a real repository, so how well the prompt works is still to be seen.
+
 ## A context pack per ticket: what earlier tickets decided and built
 
 Since 22 November 2026 (step 5 of the plan, after *Command rules*, *The gate log readable* and the index of the

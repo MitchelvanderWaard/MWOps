@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 import limits
 import planner
+import survey
 import ui
 import work
 
@@ -661,6 +662,31 @@ def stage_row(project: str, eid: str, s: dict, plan: int = 0, upto: int = 0, her
     return "".join(out) + "</div>"
 
 
+def loose_html(project: str) -> str:
+    """Vóór het eerste ticket: wat er in de projectmap niet is vastgelegd. Dat is werk van de eigenaar van vóór de
+    harness; daarna houdt elke run zelf bij wat er vooraf al gewijzigd was."""
+    try:
+        profile = ui.load_profile(project)
+    except SystemExit:
+        return ""
+    found = survey.look(profile["root"])
+    count = found["changed_count"]
+    if not count:
+        return ""
+    shown_files = found["changed"][:40]
+    files = "".join(f"<li><code>{esc(path)}</code></li>" for path in shown_files)
+    more = f"<li>and {count - len(shown_files)} more</li>" if count > len(shown_files) else ""
+    why = ("Tickets run in their own folder from the last commit, so they do not see these changes."
+           if work.separate(profile) else "A ticket that touches one of these files is not committed automatically.")
+    doc = ui.bootstrap.BLUEPRINT_DOC                       # de opzet schreef de blauwdruk zelf in de projectmap
+    wrote = (f" The list includes the blueprint the setup wrote ({esc(doc)})."
+             if any(path in (doc, doc.split("/")[0] + "/") for path in found["changed"]) else "")
+    return band("plain", "Before the first ticket",
+                f"{count} uncommitted change{'' if count == 1 else 's'} in the project folder",
+                f"<p>{why} Commit them yourself first, so they stay apart from what the sessions do.{wrote}</p>"
+                f"<details><summary>Show the files</summary><ul>{files}{more}</ul></details>")
+
+
 def page_work(project: str, show: str = "") -> str:
     views, broken = all_views()
     if project in broken:
@@ -681,6 +707,8 @@ def page_work(project: str, show: str = "") -> str:
            '<div class="chips">' + "".join(
                f'<a class="btn chip{" on" if key == show else ""}" href="{work_url(project, key)}">{label} {counts[key]}</a>'
                for key, label in FILTERS) + "</div>"]
+    if not any(row["ticket"] in states for row in v["rows"]):      # nog geen enkel ticket heeft gedraaid
+        out.append(loose_html(project))
     for epic in v["epics"]:
         eid = epic["id"]
         mine = [t for t in v["items"] if t["epic"] == eid]
@@ -1720,6 +1748,45 @@ WORDS = (
     ("x", "De laatste opzet is mislukt: ", "The last setup failed: "),
     ("x", "<h2>Volgende fase</h2>", "<h2>Next phase</h2>"), ("x", "<h2>Opzet beginnen</h2>", "<h2>Start the setup</h2>"),
     ("x", "Logs van de laatste opzet: ", "Logs of the last setup: "),
+    # een map waarin al werk staat (survey.lines, ui.folder_html) en het verschil met een bestaande CLAUDE.md
+    ("x", "<h3>In deze map staat al werk</h3>", "<h3>This folder already has work in it</h3>"),
+    ("r", r"<li>In de projectmap staat al iets: (meer dan )?(\d+) op het hoogste niveau \(",
+     lambda m: f"<li>The project folder is not empty: {'more than ' if m.group(1) else ''}{m.group(2)} items at the "
+               "top level ("),
+    ("x", "<li>Het is geen git-repository.</li>", "<li>It is not a git repository.</li>"),
+    ("x", "<li>Het is een git-repository zonder commits.</li>", "<li>It is a git repository without commits.</li>"),
+    ("r", r"<li>Het is een git-repository op de tak ([^<]*?)\.</li>", r"<li>It is a git repository on branch \1.</li>"),
+    ("x", "<li>Het is een git-repository zonder tak (losse HEAD).</li>",
+     "<li>It is a git repository without a branch (detached HEAD).</li>"),
+    ("x", "<li>De repository staat op GitHub: ", "<li>The repository is on GitHub: "),
+    ("x", "<li>Er is al een CLAUDE.md; die blijft staan.</li>", "<li>There already is a CLAUDE.md; it stays as it is.</li>"),
+    ("r", r"<li>Niet vastgelegd: (\d+) gewijzigd of nieuw \(([^<]*?)( en nog (\d+))?\)\.</li>",
+     lambda m: f"<li>Not committed: {m.group(1)} changed or new ({m.group(2)}"
+               + (f" and {m.group(4)} more" if m.group(4) else "") + ").</li>"),
+    ("x", "<li>Of er iets niet is vastgelegd, was niet te lezen (git status lukte niet).</li>",
+     "<li>Whether anything is uncommitted could not be read (git status failed).</li>"),
+    ("x", "<p>De opzet leest eerst wat er is en plant vanaf daar. Er verandert niets in de map voordat jij een voorstel "
+     "goedkeurt.</p>", "<p>The setup first reads what is there and plans from that point. Nothing in the folder changes "
+     "before you approve a proposal.</p>"),
+    ("x", "<p>Wat niet is vastgelegd, is jouw werk van vóór de harness. ",
+     "<p>What is not committed is your work from before the harness. "),
+    ("x", "Een ticket werkt in een eigen werkmap vanaf de laatste commit en ziet die wijzigingen niet. ",
+     "A ticket works in its own folder from the last commit and does not see those changes. "),
+    ("x", "Een ticket dat zo'n bestand raakt, legt de harness niet vanzelf vast. ",
+     "A ticket that touches one of those files is not committed automatically. "),
+    ("x", "Leg het zelf vast voordat de eerste tickets draaien.</p>", "Commit it yourself before the first tickets run.</p>"),
+    ("x", "<summary>Het verschil met de CLAUDE.md die er al is</summary>",
+     "<summary>The difference with the CLAUDE.md that is already there</summary>"),
+    ("x", "CLAUDE.md (zoals hij nu is)", "CLAUDE.md (as it is now)"),
+    ("x", "CLAUDE.md (het voorstel)", "CLAUDE.md (the proposal)"),
+    ("x", "<p>Het voorstel is gelijk aan de CLAUDE.md die er al is.</p>",
+     "<p>The proposal is the same as the CLAUDE.md that is already there.</p>"),
+    ("x", "<p><small>Goedkeuren verandert je CLAUDE.md niet. Neem zelf over wat je wilt; het hele voorstel staat na "
+     "goedkeuren in de logmap van de opzet.</small></p>", "<p><small>Approving does not change your CLAUDE.md. Take over "
+     "what you want yourself; after approval the whole proposal is in the log folder of the setup.</small></p>"),
+    ("x", "<b>Wat er nu al is</b>", "<b>What is there today</b>"),
+    ("x", "<p>Je CLAUDE.md is niet veranderd. Het voorstel van de opzet staat in ",
+     "<p>Your CLAUDE.md was not changed. The proposal of the setup is in "),
     ("x", "<summary>De tekst</summary>", "<summary>The text</summary>"), ("x", "<h3>De poort (gate)</h3>", "<h3>The gate</h3>"),
     ("x", "<th>Opdracht</th>", "<th>Command</th>"), ("x", "<th>Tijdslimiet</th>", "<th>Time limit</th>"),
     ("x", "<h3>Aanwijzing voor opdrachten (command_hint)</h3>", "<h3>Hint for commands (command_hint)</h3>"),
@@ -1750,6 +1817,25 @@ WORDS = (
     ("x", "<h2>Stand per fase</h2>", "<h2>State per phase</h2>"), ("x", "<h2>Het document</h2>", "<h2>The document</h2>"),
     ("x", "<th>Fase</th>", "<th>Phase</th>"), ("x", "<summary>Woordenlijst</summary>", "<summary>Glossary</summary>"),
     ("x", "<p><b>Fasen</b></p>", "<p><b>Phases</b></p>"),
+    ("x", "<small>(nieuw in de projectmap)</small>", "<small>(new in the project folder)</small>"),
+    ("x", "<small>(er is al een CLAUDE.md: die blijft staan, dit voorstel komt alleen in de logmap)</small>",
+     "<small>(there already is a CLAUDE.md: it stays as it is, this proposal only goes to the log folder)</small>"),
+    ("r", r"<h3>Blauwdruk <small>\(nieuw in de projectmap: ([^)<]*)\)</small></h3>",
+     r"<h3>Blueprint <small>(new in the project folder: \1)</small></h3>"),
+    ("r", r"<h3>Blauwdruk <small>\(er is al een ([^:<]*): die blijft staan, dit voorstel komt alleen in de "
+     r"logmap\)</small></h3>",
+     r"<h3>Blueprint <small>(there already is a \1: it stays as it is, this proposal only goes to the log "
+     r"folder)</small></h3>"),
+    ("x", "<p><b>Het product</b></p>", "<p><b>The product</b></p>"),
+    ("x", "<p><b>Wat de eerste versie kan</b></p>", "<p><b>What the first version can do</b></p>"),
+    ("x", "<p><b>Wat later komt</b></p>", "<p><b>What comes later</b></p>"),
+    ("x", "<p><b>Hoe het in elkaar zit</b></p>", "<p><b>How it is put together</b></p>"),
+    ("x", "<p><b>Beslissingen</b></p>", "<p><b>Decisions</b></p>"),
+    ("x", "<p><b>Risico's</b></p>", "<p><b>Risks</b></p>"),
+    ("x", "<br><small>Jij probeert: ", "<br><small>You try: "),
+    ("x", "<br><small>(uitgewerkt hieronder)</small>", "<br><small>(worked out below)</small>"),
+    ("x", "<br><small>(gepland; uitgewerkt als de fase begint)</small>",
+     "<br><small>(planned; worked out when the phase begins)</small>"),
     ("x", "<th>Doel en wat jij aan het eind probeert</th>", "<th>Goal and what you try at the end</th>"),
     # een ticket toevoegen en een epic laten plannen
     ("x", '<option value="">geen</option>', '<option value="">none</option>'), ("x", "<label>Titel<input", "<label>Title<input"),

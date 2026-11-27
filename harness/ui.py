@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import difflib
 import hmac
 import html
 import io
@@ -56,6 +57,7 @@ import planner
 import project as projects_new
 import research
 import run
+import survey
 import work
 from common import (DEFAULTS, HOME, RUNS, listval, load_profile, open_questions, parse_ticket, read_ledger, stamp,
                     ticket_problems)
@@ -2293,6 +2295,39 @@ def setup_html(project: str, profile: dict, short: bool = False) -> str:
     return "<h2>Nog met de hand in te stellen voordat tickets kunnen draaien</h2>" + body
 
 
+def folder_html(profile: dict) -> str:
+    """Wat er al in de projectmap staat, voor een project dat met bestaand werk begint ('' = de map is leeg)."""
+    found = survey.look(profile["root"])
+    rows = survey.lines(found)
+    if not rows:
+        return ""
+    loose = ""
+    if found["changed_count"]:
+        loose = ("<p>Wat niet is vastgelegd, is jouw werk van vóór de harness. "
+                 + ("Een ticket werkt in een eigen werkmap vanaf de laatste commit en ziet die wijzigingen niet. "
+                    if work.separate(profile) else
+                    "Een ticket dat zo'n bestand raakt, legt de harness niet vanzelf vast. ")
+                 + "Leg het zelf vast voordat de eerste tickets draaien.</p>")
+    return ("<h3>In deze map staat al werk</h3><ul>" + "".join(f"<li>{esc(row)}</li>" for row in rows) + "</ul>"
+            "<p>De opzet leest eerst wat er is en plant vanaf daar. Er verandert niets in de map voordat jij een "
+            "voorstel goedkeurt.</p>" + loose)
+
+
+def claude_diff_html(root, proposal: str) -> str:
+    """Het verschil tussen de CLAUDE.md die er al is en het voorstel van de opzet ('' = er is geen CLAUDE.md)."""
+    try:
+        now = (Path(root) / "CLAUDE.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    old, new = now.splitlines(), proposal.splitlines()
+    if [line.rstrip() for line in old] == [line.rstrip() for line in new]:
+        return "<p>Het voorstel is gelijk aan de CLAUDE.md die er al is.</p>"
+    diff = "\n".join(difflib.unified_diff(old, new, "CLAUDE.md (zoals hij nu is)", "CLAUDE.md (het voorstel)",
+                                          lineterm=""))
+    return ("<details open><summary>Het verschil met de CLAUDE.md die er al is</summary>" + diff_lines(diff)
+            + "</details>")
+
+
 def created_html(project: str, profile: dict, where: str) -> str:
     """Bovenaan de pagina Onderzoek, vlak na het aanmaken van een project."""
     started = where in ("loopt", "vraag")
@@ -2306,6 +2341,7 @@ def created_html(project: str, profile: dict, where: str) -> str:
     return (f'<div class="plan"><h2 class="ok">Project {esc(project)} is aangemaakt</h2>'
             f"<p>Profiel: <code>projects/{esc(project)}.json</code>, projectmap: <code>{esc(str(profile['root']))}"
             "</code>.</p>"
+            + folder_html(profile)
             + ("<p>De verkenning van het onderzoek is gestart; hieronder zie je haar voortgang en daarna haar vragen "
                "en voorstel voor de tags.</p>" if started else
                "<p>Er is geen onderzoek gestart. Dat kan later, met het formulier <i>Nieuw onderzoek</i> hieronder; "
@@ -2580,8 +2616,13 @@ def concept_html(project: str, concept: dict, notes: list[str], plan: dict, phas
     if concept.get("claude_md"):
         what = ("nieuw in de projectmap" if plan["claude"] == "nieuw" else
                 "er is al een CLAUDE.md: die blijft staan, dit voorstel komt alleen in de logmap")
-        out.append(f"<h3>CLAUDE.md <small>({esc(what)})</small></h3><details open><summary>De tekst</summary>"
-                   f'<pre class="wrap">{esc(concept["claude_md"])}</pre></details>')
+        diff = (claude_diff_html(load_profile(project)["root"], concept["claude_md"])
+                if plan["claude"] == "bestaat" else "")
+        out.append(f"<h3>CLAUDE.md <small>({esc(what)})</small></h3>" + diff
+                   + f"<details{'' if diff else ' open'}><summary>De tekst</summary>"
+                   f'<pre class="wrap">{esc(concept["claude_md"])}</pre></details>'
+                   + ("<p><small>Goedkeuren verandert je CLAUDE.md niet. Neem zelf over wat je wilt; het hele "
+                      "voorstel staat na goedkeuren in de logmap van de opzet.</small></p>" if diff else ""))
     if concept.get("gate"):
         out.append("<h3>De poort (gate)</h3><p>Deze opdrachten draait de harness na elk ticket in de projectmap; een "
                    "ticket slaagt alleen als ze allemaal slagen.</p>"
@@ -2663,14 +2704,24 @@ def setup_start_form(project: str, profile: dict) -> str:
             "geschreven voordat jij het voorstel goedkeurt.</small></p>")
 
 
-def setup_done_html(project: str, state: dict) -> str:
+def setup_done_html(project: str, state: dict, outdir: Path | None = None) -> str:
     epics = [e for e in state.get("epics") or [] if re.fullmatch(r"E-\d+", str(e))]
+    kept = ""
+    try:
+        proposal = (outdir / "CLAUDE.md").read_text(encoding="utf-8") if outdir else ""
+        diff = claude_diff_html(load_profile(project)["root"], proposal) if proposal else ""
+    except (OSError, SystemExit):
+        diff = ""
+    if "<details" in diff:                              # de bestaande CLAUDE.md bleef staan en wijkt af
+        rel = (outdir / "CLAUDE.md").relative_to(RUNS).as_posix()
+        kept = ("<h3>CLAUDE.md</h3><p>Je CLAUDE.md is niet veranderd. Het voorstel van de opzet staat in "
+                f'<a href="/runs/{quote(rel)}">runs/{esc(rel)}</a>.</p>' + diff.replace("<details open>", "<details>"))
     return ('<h2 class="ok">De opzet is goedgekeurd en geschreven</h2>'
             + "<ul>" + "".join(f"<li>{esc(x)}</li>" for x in state.get("geschreven") or [])
             + "".join(f'<li class="bad">niet gelukt: {esc(x)}</li>' for x in state.get("mislukt") or []) + "</ul>"
             + (f'<p>De epics hebben nog geen taken. Begin bij <a href="/epic?project={quote(project)}&id='
                f'{quote(epics[0])}">{esc(epics[0])}</a>: daar laat je de planner het eerste stadium uitwerken, in '
-               "gesprek met jou.</p>" if epics else ""))
+               "gesprek met jou.</p>" if epics else "") + kept)
 
 
 def blueprint_html(project: str, bp: dict, plan: dict) -> str:
@@ -2682,7 +2733,8 @@ def blueprint_html(project: str, bp: dict, plan: dict) -> str:
     if bp.get("product"):
         out.append("<p><b>Het product</b></p>" + rich(bp["product"]))
     if bp.get("eerste_versie"):
-        out.append("<p><b>Wat de eerste versie kan</b></p>" + items(bp["eerste_versie"]))
+        out.append(f"<p><b>{'Wat er nu al is' if plan.get('bestaand') else 'Wat de eerste versie kan'}</b></p>"
+                   + items(bp["eerste_versie"]))
     if bp.get("later"):
         out.append("<p><b>Wat later komt</b></p>" + items(bp["later"]))
     if bp.get("opbouw"):
@@ -2800,7 +2852,7 @@ def page_setup(project: str) -> str:
         else:
             out.append('<p class="bad">Het voorstel is niet te lezen.</p>')
     elif where == "klaar":
-        out.append(setup_done_html(project, state) + cost)
+        out.append(setup_done_html(project, state, outdir) + cost)
     elif where == "mislukt":
         out.append(f'<p class="bad">De laatste opzet is mislukt: {esc(str(state.get("reden", "")))}</p>')
     out.append(job_tail(project, bootstrap.IDENT))
@@ -2811,7 +2863,7 @@ def page_setup(project: str) -> str:
     elif where not in ("loopt", "vraag"):
         reason = bootstrap.blocker(profile)
         out.append("<h2>Opzet beginnen</h2>" + (f"<p>{esc(reason)}</p>" if reason else
-                                                  setup_start_form(project, profile)))
+                                                  folder_html(profile) + setup_start_form(project, profile)))
     if outdir:
         out.append(f"<p>Logs van de laatste opzet: {runs_link(outdir)}</p>")
     return "".join(out)

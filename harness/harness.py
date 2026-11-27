@@ -81,6 +81,7 @@ import planner  # noqa: E402
 import project  # noqa: E402
 import research  # noqa: E402
 import run  # noqa: E402
+import survey  # noqa: E402
 import work  # noqa: E402
 from common import HOME, RUNS, listval, load_profile, read_ledger, stamp  # noqa: E402
 from gate import readable, run_gate  # noqa: E402
@@ -476,6 +477,11 @@ def cmd_project(args) -> int:
           + f"Project {name}\n  profiel: projects/{name}.json\n  map:     {info['root']}"
           + (" (nieuw, leeg)" if info["new"] else " (bestaat al)")
           + f"\n\n{project.profile_text(info['data']).rstrip()}")
+    folder = survey.lines(survey.look(info["root"], fresh=True))
+    if folder:
+        # Een map met bestaand werk: de opzet beschrijft eerst wat er is en plant vanaf daar.
+        print("\n" + "\n".join(folder) + "\nDe opzet leest eerst wat er is en plant vanaf daar; er wordt niets in de "
+              "map veranderd voordat jij een voorstel goedkeurt.")
     if args.dry_run:
         print("\nMet --research zou daarna de verkenning van het onderzoek starten." if args.research else "")
         return 0
