@@ -1650,6 +1650,9 @@ WORDS = (
      "kan enkele minuten duren. Deze pagina werkt zichzelf bij; je kunt haar ook sluiten en later terugkomen.",
      "Claude is reading the project and will propose CLAUDE.md, the gate, the rest of the profile and the first epics. "
      "This can take a few minutes. This page updates by itself; you can also close it and come back later."),
+    ("r", r"De gebruikslimiet van je abonnement is bereikt\. Het onderzoek wacht tot ([\d:\- ]+) en gaat dan vanzelf "
+     r"verder met wat nog niet af is\. Wat af is, blijft staan\.", r"The usage limit of your plan is reached. The "
+     r"research waits until \1 and then goes on by itself with what is not finished. What is finished stays."),
     ("x", "Hieronder de stand per stap. Deze pagina werkt zichzelf bij.",
      "Below is the state per step. This page updates by itself."),
     ("x", "Dit start een sessie die het project leest. Doorgaan?", GO_ON),

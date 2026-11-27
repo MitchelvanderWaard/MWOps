@@ -2040,7 +2040,13 @@ def progress_html(state: dict) -> str:
     rows = [[esc(t["naam"]),
              f'<span class="{RESEARCH_CLASS.get(stands.get(t["slug"], ""), "")}">{esc(stands.get(t["slug"], ""))}</span>',
              esc(failed.get(t["slug"], ""))] for t in chosen]
-    return table(["Tag", "Stand", "Reden"], rows)
+    wait = ""
+    if state.get("limit_until"):
+        until = datetime.datetime.fromtimestamp(int(state["limit_until"]))
+        when = until.strftime("%H:%M" if until - datetime.datetime.now() < datetime.timedelta(hours=20) else "%d-%m %H:%M")
+        wait = (f'<p class="uitgang">De gebruikslimiet van je abonnement is bereikt. Het onderzoek wacht tot {when} '
+                "en gaat dan vanzelf verder met wat nog niet af is. Wat af is, blijft staan.</p>")
+    return wait + table(["Tag", "Stand", "Reden"], rows)
 
 
 def research_start_form(project: str, profile: dict) -> str:

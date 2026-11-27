@@ -40,7 +40,7 @@ import planner
 import work
 from common import DEFAULTS, RUNS, ledger, stamp
 from knowledge import clean_tags, knowledge_dir, read_tags, slug_of, tags_text
-from run import RUN_COLUMNS, call_claude, structured, usage_of
+from run import LIMIT_GUESS_S, LIMIT_MARGIN_S, LIMIT_MAX_WAITS, RUN_COLUMNS, call_claude, structured, usage_of
 
 WEB = ["WebSearch", "WebFetch"]
 TOOLS = ["Read", "Glob", "Grep", *WEB]
@@ -894,7 +894,7 @@ def research_tag(profile: dict, outdir: Path, state: dict, tag: dict, others: li
     spend(more or {})
     if not usable(dossier):
         if res.get("limit"):
-            halt.set()
+            hit_limit(halt, res["limit"])
         reason = why_failed(res, dossier)
         say(f"  [{tag['naam']}] mislukt: {reason}")
         return mark(FAILED, reason)
@@ -928,15 +928,60 @@ def research_tag(profile: dict, outdir: Path, state: dict, tag: dict, others: li
                 say(f"  [{tag['naam']}] controle klaar: {checked[4:-1]}, ${use['cost_usd']}, {use['seconds']} s")
             else:
                 if res.get("limit"):
-                    halt.set()
+                    hit_limit(halt, res["limit"])
                 checked = f"nee (controle mislukt: {why_failed(res, revised)})"
                 say(f"  [{tag['naam']}] {checked[5:-1]}; het dossier blijft ongecontroleerd staan")
     store(profile, outdir, tag, dossier, depth, checked, target)
     mark(DONE)
 
 
-def write_foundation(profile: dict, outdir: Path, state: dict, step: dict) -> str:
-    """Schrijft het fundament uit alle dossiers van het project. Geeft een foutmelding terug, of '' als het lukte."""
+def hit_limit(halt: threading.Event, hit: dict) -> None:
+    """Een sessie stuitte op de gebruikslimiet: er start niets meer, en 'halt.hit' onthoudt de laatste resettijd
+    (accept wacht daarop)."""
+    with _FILES:
+        old = getattr(halt, "hit", None)
+        if not old or int(hit.get("until") or 0) > int(old.get("until") or 0):
+            halt.hit = hit
+    halt.set()
+
+
+def wait_for_limit(profile: dict, outdir: Path, state: dict, hit: dict | None, waits: int) -> bool:
+    """Wacht tot de gebruikslimiet weer vrij is, zoals een ticketrun (run.wait_for_limit). False als dat langer
+    duurt dan limit_wait_h of na LIMIT_MAX_WAITS keer: het onderzoek blijft dan onderbroken staan, zodat de
+    eigenaar het later voortzet. Het proces blijft intussen lopen; de pagina toont waarop het wacht."""
+    now = time.time()
+    known = int((hit or {}).get("until") or 0)
+    until = known if known > now else now + LIMIT_GUESS_S
+    when = time.strftime("%H:%M" if until - now < 20 * 3600 else "%d-%m %H:%M", time.localtime(until))
+    longest = float(profile.get("limit_wait_h", 6)) * 3600
+    if until - now > longest or waits >= LIMIT_MAX_WAITS:
+        why = (f"de gebruikslimiet van je abonnement is op tot {when}"
+               + (f", langer dan de {profile.get('limit_wait_h', 6)} uur die de harness wacht (limit_wait_h)"
+                  if until - now > longest else f", na {LIMIT_MAX_WAITS} keer wachten"))
+        planner.log_qa(outdir, "Gebruikslimiet bereikt", why[0].upper() + why[1:] + ". Het onderzoek wacht niet "
+                       "langer; zet het voort als de limiet weer vrij is.")
+        say(f"\nDe harness wacht niet: {why}.")
+        return False
+    with _FILES:
+        state["limit_until"] = round(until)
+        save_state(outdir, state)
+    planner.log_qa(outdir, "Gebruikslimiet bereikt", f"Het onderzoek wacht tot {when}"
+                   + ("" if known > now else " (de resettijd is onbekend; dan probeert het het opnieuw)")
+                   + " en gaat dan vanzelf verder met wat nog niet af is.")
+    say(f"\nDE GEBRUIKSLIMIET VAN JE ABONNEMENT IS BEREIKT. Het onderzoek wacht tot {when} en gaat dan vanzelf "
+        "verder met wat nog niet af is. Wat af is, blijft staan.")
+    time.sleep(max(until - time.time(), 0) + LIMIT_MARGIN_S)
+    with _FILES:
+        state.pop("limit_until", None)
+        save_state(outdir, state)
+    say(f"Verder na de gebruikslimiet ({time.strftime('%H:%M')}).")
+    return True
+
+
+def write_foundation(profile: dict, outdir: Path, state: dict, step: dict,
+                     halt: threading.Event | None = None) -> str:
+    """Schrijft het fundament uit alle dossiers van het project. Geeft een foutmelding terug, of '' als het lukte.
+    Stuit de sessie op de gebruikslimiet, dan zegt 'halt' dat (zie hit_limit)."""
     name = profile["name"]
     data = read_tags(name)
     dossiers = []
@@ -961,6 +1006,8 @@ def write_foundation(profile: dict, outdir: Path, state: dict, step: dict) -> st
     state["total"] = round(state["total"] + float(use.get("cost_usd") or 0)
                            + float((more or {}).get("cost_usd") or 0), 4)
     if not good(answer):
+        if res.get("limit") and halt is not None:
+            hit_limit(halt, res["limit"])
         return why_failed(res, answer)
     with _FILES:
         write_text(outdir / "fundament.json", json.dumps(answer, indent=1, ensure_ascii=False))
@@ -1021,29 +1068,43 @@ def accept(profile: dict, only: list[int] | None = None, dry: bool = False) -> i
                  voortgang={t["slug"]: (DONE if progress.get(t["slug"]) == DONE else WAIT) for t in chosen},
                  mislukt={})
     state.pop("fundament_fout", None)
+    state.pop("limit_until", None)
     save_state(outdir, state)
     if not resume:
         planner.log_qa(outdir, "Akkoord op de tags", tags_text(chosen))
-    halt = threading.Event()
-    with ThreadPoolExecutor(max_workers=max(1, int(conf["parallel"]))) as pool:
-        jobs = [pool.submit(research_tag, profile, outdir, state, tag, [t for t in chosen if t is not tag], files,
-                            step, halt) for tag in todo]
-        for tag, job in zip(todo, jobs):
-            try:
-                job.result()
-            except BaseException as exc:                       # een fout in de harness zelf, niet in de sessie
-                with _FILES:
-                    state["voortgang"][tag["slug"]] = FAILED
-                    state["mislukt"][tag["slug"]] = f"fout in de harness: {exc!r}"
-                    save_state(outdir, state)
-                say(f"  [{tag['naam']}] fout in de harness: {exc!r}")
-    done = [t for t in chosen if state["voortgang"].get(t["slug"]) == DONE]
-    failed = [t for t in chosen if state["voortgang"].get(t["slug"]) != DONE]
-    error = ""
-    if done and not halt.is_set():
-        error = write_foundation(profile, outdir, state, step)
-    elif done:
-        error = "niet gestart: de gebruikslimiet van het abonnement is bereikt"
+    waits = 0
+    while True:
+        # Op de gebruikslimiet gestuit: wachten tot de reset en verder met wat nog niet af is (wat af is, staat al
+        # in kennis/). Wacht het niet (te lang, te vaak), dan blijft het onderzoek onderbroken, zoals eerst.
+        halt = threading.Event()
+        with ThreadPoolExecutor(max_workers=max(1, int(conf["parallel"]))) as pool:
+            jobs = [pool.submit(research_tag, profile, outdir, state, tag, [t for t in chosen if t is not tag],
+                                files, step, halt) for tag in todo]
+            for tag, job in zip(todo, jobs):
+                try:
+                    job.result()
+                except BaseException as exc:                   # een fout in de harness zelf, niet in de sessie
+                    with _FILES:
+                        state["voortgang"][tag["slug"]] = FAILED
+                        state["mislukt"][tag["slug"]] = f"fout in de harness: {exc!r}"
+                        save_state(outdir, state)
+                    say(f"  [{tag['naam']}] fout in de harness: {exc!r}")
+        done = [t for t in chosen if state["voortgang"].get(t["slug"]) == DONE]
+        failed = [t for t in chosen if state["voortgang"].get(t["slug"]) != DONE]
+        error = ""
+        if done and not halt.is_set():
+            error = write_foundation(profile, outdir, state, step, halt)
+        elif done:
+            error = "niet gestart: de gebruikslimiet van het abonnement is bereikt"
+        if not halt.is_set() or not wait_for_limit(profile, outdir, state, getattr(halt, "hit", None), waits):
+            break
+        waits += 1
+        todo = failed
+        with _FILES:
+            for tag in todo:
+                state["voortgang"][tag["slug"]] = WAIT
+                state["mislukt"].pop(tag["slug"], None)
+            save_state(outdir, state)
     if error:
         state["fundament_fout"] = error
     state.update(status="onderbroken" if failed or error else "klaar", fase="" if not (failed or error) else RESEARCH)
