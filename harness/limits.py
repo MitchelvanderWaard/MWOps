@@ -164,7 +164,9 @@ def refresh() -> tuple[str, str]:
     if found:
         return "", ""
     if error or proc.returncode != 0:
-        return "error", " ".join((error or proc.stderr or "").split())[:300]
+        said = " ".join((error or proc.stderr or "").split())[:300]
+        from run import auth_text                          # hier en niet bovenaan: run importeert deze module
+        return "error", auth_text(said) or said            # niet aangemeld: zeg wat de eigenaar moet doen
     return "none", ""
 
 

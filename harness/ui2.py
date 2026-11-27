@@ -563,7 +563,7 @@ def limit_rows(here: str) -> str:
                '<form method="post" action="/limiet">' + ui.hidden(back=here)
                + f'<button{" disabled" if busy else ""}>Refresh</button></form></span></div>')
     if _limit["error"] and not busy:
-        out.append(f'<p class="bad">{esc(_limit["error"])}</p>')
+        out.append(f'<p class="bad">{esc(tr(_limit["error"]))}</p>')
     return "".join(out)
 
 
@@ -911,6 +911,8 @@ def said_html(found: dict | None) -> str:
     if not found or not found.get("detail"):
         return ""
     text = found["detail"]
+    if text.startswith("Claude Code is niet aangemeld"):   # een vaste zin van de harness (run.AUTH_HELP): in het Engels
+        text = tr(text)
     body = (f'<pre class="wrap">{esc(text[-5000:])}</pre>' if found.get("gate") else ui.rich(text))
     return f'<details id="a-detail" open><summary>What the {"gate" if found.get("gate") else "session"} says</summary>{body}</details>'
 
@@ -1981,6 +1983,11 @@ def _nonstop_now(text: str) -> str:
 
 # Zinnen die work.py, common.py, project.py, bootstrap.py en research.py maken en die de pagina toont.
 REASONS = (
+    # Claude Code is niet aangemeld (run.AUTH_HELP en run.AUTH_SAID)
+    (r"Claude Code is niet aangemeld: voer claude auth login uit op de computer waar de server draait en start dit "
+     r"daarna opnieuw",
+     "Claude Code is not signed in: run claude auth login on the computer where the server runs, then start this again"),
+    (r"\(Claude Code meldde: ", "(Claude Code said: "),
     # de open issues van GitHub (issues.collect)
     (r"(\d+) open issues van (\S+) gelezen \(met de GitHub CLI\); de opzet krijgt ze als document\.",
      r"\1 open issues of \2 read (with the GitHub CLI); the setup gets them as a document."),

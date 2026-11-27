@@ -107,6 +107,44 @@ def limit_of(res: dict, event: dict | None, stderr: str = "") -> dict | None:
     return {"until": int(until or 0), "kind": info.get("rateLimitType", ""), "text": str(res.get("result") or "")[:300]}
 
 
+# Tekst waarmee Claude Code meldt dat het niet (meer) is aangemeld. Op 27 november 2026: "Not logged in · Please run
+# /login" (geen aanmelding; zelf gezien, als eindantwoord met is_error en subtype 'success') en "Failed to
+# authenticate: OAuth session expired and could not be refreshed" (de aanmelding is verlopen; gemeld door een
+# gebruiker na een verse installatie).
+AUTH_TEXT = re.compile(r"not logged in|please run /login|failed to authenticate|authentication_error"
+                       r"|oauth (session|token)\b[^.\n]{0,60}\b(expired|revoked|invalid)|could not be refreshed"
+                       r"|invalid (api key|bearer token)", re.I)
+# Zonder aanhalingstekens: de pagina toont deze zin en herkent hem om hem te vertalen (ui2.REASONS).
+AUTH_HELP = ("Claude Code is niet aangemeld: voer claude auth login uit op de computer waar de server draait en "
+             "start dit daarna opnieuw.")
+AUTH_SAID = " (Claude Code meldde: "
+
+
+def auth_text(text: str) -> str:
+    """Wat de eigenaar moet doen als 'text' de melding is dat Claude Code niet is aangemeld; anders leeg."""
+    said = " ".join(str(text or "").split())
+    if not AUTH_TEXT.search(said):
+        return ""
+    return f"{AUTH_HELP}{AUTH_SAID}{said[:150]})"
+
+
+def auth_of(res: dict, stderr: str = "") -> str:
+    """De melding waarmee een afgebroken sessie zei dat Claude Code niet (meer) is aangemeld, anders leeg.
+
+    Zo'n melding is één korte regel in een eindantwoord met is_error; een lang antwoord is tekst van de sessie zelf
+    en telt niet, ook niet als die woorden erin staan. Startte Claude Code niet eens (no_json), dan telt wat het op
+    de foutuitvoer schreef.
+    """
+    if not res.get("is_error"):
+        return ""
+    said = " ".join(str(res.get("result") or "").split())
+    if res.get("subtype") == "no_json":
+        said = " ".join(stderr[-2000:].split())[-300:] or said
+    elif len(said) > 300:
+        return ""
+    return said if AUTH_TEXT.search(said) or (res.get("api_error_status") == 401 and said) else ""
+
+
 def merge_results(results: list[dict]) -> dict:
     """Eén resultaat voor een sessie die meer dan één beurt maakte (een bericht van de eigenaar kwam na het
     eindantwoord binnen). De kosten in het laatste resultaat gelden al voor het hele proces; beurten, duur en
@@ -312,6 +350,12 @@ def call_claude(prompt: str, cwd: Path, profile: dict, outdir: Path, tag: str, m
         hit = None if timed_out.is_set() else limit_of(res, rate, stderr)
         if hit:
             res["limit"] = hit
+        said = "" if timed_out.is_set() or hit else auth_of(res, stderr)
+        if said:
+            # Niet aangemeld: geen sessie kan dan iets doen. Elke plek die de reden van een mislukte sessie toont,
+            # leest 'result'; daar staat nu wat de eigenaar moet doen, met de melding van Claude Code erachter.
+            res["auth"] = said
+            res["result"] = auth_text(said) or f"{AUTH_HELP}{AUTH_SAID}{said[:150]})"
         log.write(json.dumps({"type": "harness", "subtype": "end", "time": stamp(),
                               "error": "" if results and not timed_out.is_set() else str(res["result"])}) + "\n")
     if not stderr.strip():
@@ -1162,6 +1206,15 @@ def _run_loop(profile: dict, ticket: dict, outdir: Path, snap: dict, state: dict
                 else:
                     prompt = build_prompt(ticket, profile, state["handover"], ask, bool(state.get("commit")))
                 continue
+            if res.get("auth") and answer["status"] == "aborted":
+                # Claude Code is niet aangemeld. Dat zegt niets over het werk, en de poort draaien of een zwaarder
+                # model proberen helpt niet: de run stopt hier, zonder dat het als mislukte poging telt.
+                ledger("tickets.csv", RUN_COLUMNS, {**row, "agent_status": "aanmelden", **use})
+                state.update(status="geblokkeerd", stop="aanmelden", reason=str(res["result"]), summary="")
+                save_state(outdir, state)
+                chat.note(outdir, tag, "Niet aangemeld", str(res["result"]), False)
+                print(f"\nGESTOPT: {res['result']}\nDe wijzigingen tot nu toe staan nog in de werkmap.")
+                return 3
             alive = answer["status"] != "aborted" and bool(state["session"])
             late = chat.take(outdir) if alive else ""
             if late:
@@ -1393,10 +1446,10 @@ def follow_up(profile: dict, ticket: dict, code: int) -> int:
                 last = work.read_state(dirs[-1]) if dirs else {}
                 why = f"{ticket['id']} is {'niet geslaagd' if code == 1 else 'geblokkeerd'}; de wijzigingen staan " \
                       "nog in de werkmap"
-                if last.get("stop") == "limiet":
+                if last.get("stop") in ("limiet", "aanmelden"):
                     reason = last.get("reason", "").rstrip(".")
-                    why = f"{ticket['id']} stopte: {reason[:1].lower() + reason[1:]}; de wijzigingen staan nog " \
-                          "in de werkmap"
+                    reason = AUTH_HELP.rstrip(".") if last["stop"] == "aanmelden" else reason[:1].lower() + reason[1:]
+                    why = f"{ticket['id']} stopte: {reason}; de wijzigingen staan nog in de werkmap"
                 work.set_nonstop(name, False, why=why)
                 print(f"\nDoorwerken is uitgezet: {why}. Zet het weer aan als dat is opgelost.")
             elif code == 4:

@@ -1164,6 +1164,34 @@ used here reports only the weekly one, so that part was tested with a made-up re
 in one report (`unifiedWindows`) is not in Claude Code's documentation; without it the harness reads the one
 window the documented fields name, so an update of Claude Code can reduce the display to one window per report.
 
+### When Claude Code is not signed in
+
+The check at start-up only reads the sign-in that is stored on the computer, so it can say "signed in" for
+a sign-in that Claude no longer accepts (expired, or revoked). A session then fails at once with a message of
+Claude Code such as `Not logged in · Please run /login` or `Failed to authenticate: OAuth session expired and
+could not be refreshed`. The harness recognizes that message and says what to do, with the message of Claude
+Code behind it:
+
+> Claude Code is not signed in: run claude auth login on the computer where the server runs, then start this
+> again. (Claude Code said: ...)
+
+- Run `claude auth login` in a terminal on the computer where the server runs (with remote access that is not
+  the phone or laptop you are looking from). The server can keep running. Then start again what failed.
+- A briefing, a setup, a plan, an intake or a question shows the sentence as the reason it failed.
+- A ticket run stops as blocked, with that sentence as the reason. The gate does not run and no stronger model
+  is tried: neither would help. In `tickets.csv` the round gets `aanmelden` (signing in) as `agent_status`,
+  and it does not count as a failed attempt. Nonstop goes off with that reason.
+- *Refresh* under *Plan limits* shows the same sentence when its question fails for this reason.
+
+Only a short error of Claude Code counts: a session that itself writes about logging in, or a final answer
+that came through, is left alone.
+
+Tested in a separate copy with a simulated `claude` (no real sessions): the real output of Claude Code without
+a sign-in (recorded with an empty settings folder), the message of an expired sign-in, a message only on
+stderr, an ordinary error (unchanged), a session that works (goes on to the gate), the briefing page, the
+ticket page and Refresh. The message of an expired sign-in was taken from a report, not seen in a log here:
+if Claude Code words it differently on another version, the raw message shows as before.
+
 ### Tested
 
 In a separate copy of the harness, with a throwaway project with two epics (the first with two stages) and a

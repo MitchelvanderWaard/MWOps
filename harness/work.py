@@ -269,7 +269,7 @@ def ticket_state(project: str, ticket: dict, rows: list[dict], commits: dict | N
         last = mine[-1]
         if last["gate"] == "ok":
             return "vastgelegd" if commits and commits.get(tid) else "geslaagd"
-        if last["agent_status"] == "blocked":
+        if last["agent_status"] in ("blocked", "aanmelden"):   # 'aanmelden': Claude Code was niet aangemeld (run.py)
             return "geblokkeerd"
         if last["agent_status"] == "question":
             return "wacht op antwoord"
@@ -370,6 +370,12 @@ def diagnose(project: str, ticket: dict, state: str) -> dict | None:
                            "geblokkeerd is."]}
     if state == "geblokkeerd":
         reason = (st.get("reason") or ans.get("reason") or ans.get("summary") or st.get("summary") or "").strip()
+        if st.get("stop") == "aanmelden":
+            return {"waarom": "Claude Code is niet aangemeld; de sessie kon daardoor niet werken. Aan het ticket ligt "
+                              "het niet.",
+                    "detail": reason, "map": folder,
+                    "wat_nu": ["Open een terminal op de computer waar de server draait en voer `claude auth login` uit.",
+                               restart]}
         why = ("De sessie bleef vragen stellen na het maximum aan vragenrondes." if st.get("stop") == "max_asks" else
                "De sessie meldde een blokkade: het ticket is zo niet uit te voeren, en ze koos er niet voor om "
                "door te gaan.")
