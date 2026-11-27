@@ -264,6 +264,34 @@ function Install-MWops {
         return $LASTEXITCODE
     }
 
+    function Get-FolderProblem($dir) {
+        # Why MWops cannot be installed in this folder, or nothing when it can. Found here, before
+        # the download, so that the answer is a sentence and not an error from git halfway.
+        if (Test-Path (Join-Path $dir '.git')) { return $null }      # an installation: it is updated
+        if (Test-Path $dir -PathType Leaf) { return "$dir is a file, not a folder." }
+        foreach ($root in $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+            if ($root -and "$dir\".StartsWith("$($root.TrimEnd('\'))\", [StringComparison]::OrdinalIgnoreCase)) {
+                return ("$dir is inside a folder of Windows itself. MWops writes your projects and tickets in " +
+                    'its folder and needs a place it may write without administrator rights.')
+            }
+        }
+        if (Test-Path $dir) {
+            if (@(Get-ChildItem -Force $dir).Count -gt 0) {
+                return "The folder $dir exists and is not an MWops installation."
+            }
+        }
+        try {
+            # The folder itself stays: git downloads into an empty folder.
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $probe = Join-Path $dir '.mwops-write-test'
+            [IO.File]::WriteAllText($probe, '')
+            Remove-Item $probe -Force
+        } catch {
+            return "Windows does not allow writing in $dir."
+        }
+        return $null
+    }
+
     function New-Shortcut($folder, $startScript, $workingDir, $name = 'MWops', $extra = '',
             $description = 'Start MWops: update, start the server and open the page') {
         if (-not (Test-Path $folder)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
@@ -348,23 +376,54 @@ function Install-MWops {
 
     # --- 2. The code --------------------------------------------------------------------------
     Step 'MWops'
-    if (-not $InstallDir) {
+    if ($InstallDir) {
+        # Given as a parameter or in $env:MWOPS_DIR: a relative path counts from the current folder.
+        $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+        $problem = Get-FolderProblem $InstallDir
+        if ($problem) { throw "$problem Choose another folder." }
+    } else {
         $InstallDir = Join-Path $env:USERPROFILE 'MWops'
-        if (-not $NoPrompt) {
+        if ($NoPrompt) {
+            $problem = Get-FolderProblem $InstallDir
+            if ($problem) { throw "$problem Choose another folder with -InstallDir or `$env:MWOPS_DIR." }
+        } else {
             Write-Host 'Your projects, tickets and run logs are kept in this folder too, so pick a place you can find.'
-            $answer = "$(Read-Host "Install folder [$InstallDir]")".Trim().Trim('"')
-            if ($answer) { $InstallDir = $answer }
+            Write-Host 'Press Enter to use the folder between the brackets, or type the full path of another folder.'
+            $tries = 0
+            while ($true) {
+                $tries++
+                if ($tries -gt 10) { throw 'No usable install folder was given.' }
+                $answer = "$(Read-Host "Install folder [$InstallDir]")".Trim().Trim('"').Trim()
+                $choice = $InstallDir
+                # 'y' is a yes to the folder shown, not a folder named y.
+                if ($answer -and $answer -notin 'y', 'yes') {
+                    if ($answer -match '^~(?=$|[\\/])') { $answer = $env:USERPROFILE + $answer.Substring(1) }
+                    # A bare name would land in the folder this window happens to be in, which is
+                    # C:\Windows\System32 for a window opened as administrator.
+                    if ($answer -notmatch '^([A-Za-z]:[\\/]|\\\\)') {
+                        Write-Host ("'$answer' is not a full path. Type one that starts with a drive, like " +
+                            "$env:USERPROFILE\$answer, or press Enter for the folder between the brackets.") `
+                            -ForegroundColor Yellow
+                        continue
+                    }
+                    $choice = [IO.Path]::GetFullPath($answer)
+                }
+                $problem = Get-FolderProblem $choice
+                if ($problem) {
+                    Write-Host "$problem Type the full path of another folder." -ForegroundColor Yellow
+                    continue
+                }
+                $InstallDir = $choice
+                break
+            }
         }
     }
-    $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
 
     if (Test-Path (Join-Path $InstallDir '.git')) {
         Write-Host "There is an installation in $InstallDir already; updating it."
         if ((Invoke-Git -C $InstallDir pull --ff-only) -ne 0) {
             Write-Host 'The update did not succeed; the installed version stays as it is.' -ForegroundColor Yellow
         }
-    } elseif ((Test-Path $InstallDir) -and @(Get-ChildItem -Force $InstallDir).Count -gt 0) {
-        throw "The folder $InstallDir exists and is not an MWops installation. Choose another folder."
     } else {
         Write-Host "Downloading MWops to $InstallDir"
         if ((Invoke-Git clone $RepoUrl $InstallDir) -ne 0) {
