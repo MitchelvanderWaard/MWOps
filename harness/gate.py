@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import HARNESS, HOME, trim
+from common import HARNESS, HOME, stamp, trim
 
 
 def _sha(path: Path) -> str:
@@ -192,6 +192,7 @@ def _command(cmd: list[str], workdir: Path) -> list[str]:
 PROGRESS = "_voortgang.json"
 WAIT, BUSY, PASSED, FAILED, SKIPPED, UNRUN, BROKEN = ("wacht", "bezig", "geslaagd", "gezakt", "overgeslagen",
                                                       "niet gedraaid", "afgebroken")
+KNOWN = "gezakt (bekend)"          # een stap die zakt maar als bekende fout gemerkt is: hij telt niet mee
 
 
 def _write(path: Path, data: dict) -> None:
@@ -343,12 +344,76 @@ def watched(outdir: Path) -> list[Path]:
     return [p for p in found if p.exists()]
 
 
+# --- bekende fouten: stappen die al zakten voordat de harness erbij kwam ------------------------------------------
+#
+# Een project dat met bestaand werk begint, kan een poort hebben die op die code al zakt. De eigenaar kan zo'n stap
+# als bekende fout merken: bij het goedkeuren van de opzet (bootstrap.accept) of met 'gate --known STAP'. Zolang de
+# stap zakt, telt hij dan niet mee: een ticket slaagt als de andere stappen slagen. De eerste keer dat de stap
+# volledig slaagt in een poort die slaagt (na een ticket, of los in de projectmap), verdwijnt de markering vanzelf;
+# daarna telt hij weer gewoon. De stand staat in tickets/<project>/poort.json, waar een sessie niet mag schrijven.
+
+def known_file(project: str) -> Path:
+    return HOME / "tickets" / project / "poort.json"
+
+
+def _known_data(project: str) -> dict:
+    try:
+        data = json.loads(known_file(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def known(project: str) -> dict:
+    """De stappen die als bekende fout gemerkt zijn: naam -> {'sinds': tijdstempel, 'code': de code van toen}."""
+    found = _known_data(project).get("bekend")
+    return {str(k): v for k, v in found.items() if isinstance(v, dict)} if isinstance(found, dict) else {}
+
+
+def solved(project: str) -> list[dict]:
+    """De markeringen die verdwenen zijn: [{'naam', 'sinds', 'opgelost', 'door'}], de laatste achteraan."""
+    found = _known_data(project).get("opgelost")
+    return [x for x in found if isinstance(x, dict)] if isinstance(found, list) else []
+
+
+def _save_known(project: str, marks: dict, done: list[dict]) -> None:
+    path = known_file(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".nieuw")
+    temp.write_text(json.dumps({"bekend": marks, "opgelost": done[-50:]}, indent=1, ensure_ascii=False) + "\n",
+                    encoding="utf-8", newline="\n")
+    os.replace(temp, path)
+
+
+def mark_known(project: str, names: dict) -> None:
+    """Merkt stappen als bekende fout. 'names': naam -> de code waarmee de stap zakte (None = onbekend)."""
+    marks = known(project)
+    for name, code in names.items():
+        marks.setdefault(name, {"sinds": stamp(), "code": code})
+    _save_known(project, marks, solved(project))
+
+
+def forget_known(project: str, names: list[str], why: str) -> list[str]:
+    """Haalt markeringen weg ('why': waarom, voor de eigenaar). Geeft terug welke er waren."""
+    marks, done, gone = known(project), solved(project), []
+    for name in names:
+        if name in marks:
+            done.append({"naam": name, "sinds": marks.pop(name).get("sinds", ""), "opgelost": stamp(), "door": why})
+            gone.append(name)
+    if gone:
+        _save_known(project, marks, done)
+    return gone
+
+
 def run_steps(steps: list[dict], workdir: Path, outdir: Path, prefix: str = "gate",
-              track: Track | None = None) -> list[dict]:
+              track: Track | None = None, known=(), go_on: bool = False) -> list[dict]:
     """Draait stappen in volgorde en stopt bij de eerste die faalt. De uitvoer gaat tijdens het draaien al naar een
     logbestand, zodat mee te lezen is waar een stap is.
 
     Een stap met 'skip' (de reden) wordt overgeslagen en telt als geslaagd; 'note' komt mee in de uitslag.
+    'known': namen van stappen die als bekende fout gemerkt zijn; zakt zo'n stap, dan telt dat niet ('ok' blijft
+    waar, 'known' zegt dat hij zakte) en gaat de poort door. 'go_on': ga ook door na een stap die echt zakt (de
+    proef van een voorgestelde poort wil van elke stap de uitslag).
     """
     outdir.mkdir(parents=True, exist_ok=True)
     results = []
@@ -386,13 +451,16 @@ def run_steps(steps: list[dict], workdir: Path, outdir: Path, prefix: str = "gat
         except OSError:
             output = extra
         ok = rc == 0
+        tolerated = not ok and step["name"] in known       # een bekende fout: de stap zakt, maar telt niet mee
         results.append({
-            "name": step["name"], "ok": ok, "rc": rc, "seconds": round(time.time() - start),
+            "name": step["name"], "ok": ok or tolerated, "rc": rc, "seconds": round(time.time() - start),
             "log": str(log), "excerpt": "" if ok else trim(output, step.get("trim")), "note": step.get("note", ""),
+            "known": tolerated, "full": "expect" not in step,
         })
         if track:
-            track.step(index, state=PASSED if ok else FAILED, seconds=results[-1]["seconds"], rc=rc)
-        if not ok:
+            track.step(index, state=PASSED if ok else KNOWN if tolerated else FAILED,
+                       seconds=results[-1]["seconds"], rc=rc)
+        if not ok and not tolerated and not go_on:
             break
     return results
 
@@ -639,19 +707,27 @@ def violation_files(found: list[str]) -> list[str]:
 
 def run_gate(profile: dict, workdir: Path, outdir: Path, snap: dict | None = None,
              allow: list[str] | None = None, prefix: str = "gate", scope: dict | None = None,
-             changed: list[str] | None = None, permit: bool = False) -> dict:
+             changed: list[str] | None = None, permit: bool = False, clear: bool = False) -> dict:
     """Draait de poort. Met 'scope' (uit work.gate_scope) en de gewijzigde bestanden kan dat een selectie zijn.
 
-    permit: de sessie mag om toestemming vragen voor een beschermd bestand; de uitslag zegt dat dan erbij."""
+    permit: de sessie mag om toestemming vragen voor een beschermd bestand; de uitslag zegt dat dan erbij.
+    clear: deze poort beslist over het project zelf (een ticket, of los in de projectmap). Slaagt hij, en slaagt
+    daarbij een stap die als bekende fout gemerkt is volledig, dan verdwijnt die markering (forget_known)."""
+    marks = known(profile["name"]) if profile.get("name") else {}
     track = Track(outdir, prefix, [step["name"] for step in profile["gate"]], bool(snap))
     broken = violations(workdir, snap, allow or []) if snap else []
     wanted, mode = narrow(profile, workdir, snap, scope, changed)
     track.plan(wanted, mode, workdir, broken)
-    steps = [] if broken else run_steps(wanted, workdir, outdir, prefix, track)
+    steps = [] if broken else run_steps(wanted, workdir, outdir, prefix, track, known=set(marks))
     ok = not broken and all(s["ok"] for s in steps) and len(steps) == len(profile["gate"])
     failed = "beschermde bestanden" if broken else next((s["name"] for s in steps if not s["ok"]), "")
+    cleared = [s["name"] for s in steps if s["name"] in marks and s["rc"] == 0 and s.get("full")
+               and not s.get("skipped")] if clear and ok else []
+    if cleared:
+        forget_known(profile["name"], cleared, "slaagt weer")
     result = {"ok": ok, "failed_step": failed, "violations": broken, "violation_files": violation_files(broken),
-              "steps": steps, "mode": mode}
+              "steps": steps, "mode": mode, "known": [s["name"] for s in steps if s.get("known")],
+              "cleared": cleared}
     result["summary"] = summary(result, profile, permit)
     track.finish(ok)
     return result
@@ -675,11 +751,18 @@ def summary(result: dict, profile: dict, permit: bool = False) -> str:
         if step.get("skipped"):
             lines.append(f"- {step['name']}: overgeslagen{note}")
             continue
+        if step.get("known"):
+            lines.append(f"- {step['name']}: GEZAKT (code {step['rc']}), {step['seconds']} s, maar dit is een "
+                         f"bekende fout van vóór dit werk en telt niet mee{note}")
+            lines.append(f"  volledig log: {step['log']}")
+            continue
         state = "ok" if step["ok"] else f"GEZAKT (code {step['rc']})"
         lines.append(f"- {step['name']}: {state}, {step['seconds']} s{note}")
         if not step["ok"]:
             lines.append(step["excerpt"])
             lines.append(f"  volledig log: {step['log']}")
+    for name in result.get("cleared") or []:
+        lines.append(f"- {name} slaagt weer: de markering 'bekende fout' is weg, de stap telt vanaf nu gewoon mee")
     skipped = [s["name"] for s in profile["gate"][len(result["steps"]):]]
     if skipped and not result["ok"]:
         lines.append("- niet gedraaid: " + ", ".join(skipped))
@@ -699,7 +782,7 @@ def readable(result: dict, folder: Path | None) -> str:
     if not folder:
         return text
     for step in result.get("steps") or []:
-        if step.get("ok") or not step.get("log"):
+        if (step.get("ok") and not step.get("known")) or not step.get("log"):
             continue
         copy = Path(folder) / Path(step["log"]).name
         try:

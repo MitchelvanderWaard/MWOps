@@ -2599,11 +2599,39 @@ is not empty.
   first ticket every run keeps track itself of what was already changed beforehand. The list also names what the
   setup wrote itself (`docs/blauwdruk.md`).
 
+### Trying the gate before you approve, and known failures
+
+Since 27 November 2026. For a project with existing work the gate has to pass on the code that is already there;
+otherwise every ticket fails on something that was broken before it started.
+
+- **Try the gate.** Under a setup proposal the button *Try the gate on the code as it is* (or
+  `setup --project <name> --try-gate`) runs the commands of the proposed gate in the project folder. No session
+  starts and the proposal does not change. Every step runs, also after one that fails, so you get the result of
+  each. The page shows the steps live and afterwards, with the output of a step that failed. The result belongs
+  to exactly that gate: if a reply changes the gate, the page says it has not been tried yet.
+- **Tell the session.** If a step failed and the session does not know it yet, the result goes along with your
+  next reply, also an empty one (`--answer ""`). The session is told to correct a command that is itself wrong,
+  and to keep a check that fails because of the code and make getting it to pass the first epic.
+- **Or mark it as a known failure.** Next to each step that failed there is a tick *Known failure*; it applies
+  when you approve (`setup --accept --known <step>`). Only a step that failed in the last try of this gate can
+  be marked. From then on that step still runs after every ticket, but while it fails it does not count: a
+  ticket passes when the other steps pass. The result says so, to you and to the session.
+- **The mark clears itself.** The first time the step passes in full in a gate that passes (after a ticket, or
+  with `gate --project <name>` in the project folder itself), the mark is gone and the step counts again. A
+  later failure fails the ticket as usual.
+- **By hand.** `gate --project <name> --known <step>` marks a step without the setup, `--forget <step>` removes
+  a mark, `--marks` shows them. On *Work* a marked step is always shown, with a button to let it count again.
+
+The marks are kept in `tickets/<project>/poort.json`, not in the profile: a mark is state that comes and goes,
+and a session may not write in `tickets/`, so it cannot mark its own failures. The file also keeps the last 50
+marks that disappeared, with when and why.
+
+What it does not do: a known failure is a whole step. While `tests` is marked, a ticket can break more tests
+inside it without failing; only the steps that are not marked guard it. Mark as little as you can, and have the
+first epic clear it.
+
 ### What it does not do
 
-- It does not run the proposed gate against the code. Whether the gate passes on the code as it is, you see at
-  the first ticket, or with `python harness/harness.py gate --project <name>`. Running it at the proposal, and
-  marking checks that already fail, is planned.
 - It does not read issues from GitHub. The harness only notes that the repository is on GitHub; handing a
   backlog to the setup is done with documents for now.
 - It does not commit, stash or change anything in the folder. Only approving the setup writes, and never over
@@ -2621,6 +2649,12 @@ byte for byte the one from before this change; a reply keeps the proposal an exi
 leaves `CLAUDE.md` and the owner's uncommitted change untouched; nothing in a folder changes before approval.
 The existing test script of the setup gave the same results before and after. Not tested: a real
 session on a real repository, so how well the prompt works is still to be seen.
+
+Trying the gate and the known failures: a second test script with 43 checks (a gate that fails on the code, one
+that passes, two steps of which the first fails, a gate that changes after the try, a command the gate cannot
+start, the buttons on the page), and real ticket runs with the stand-in session: a ticket passed while the
+marked step failed, a ticket that repaired it removed the mark, and the next ticket was judged on that step
+again.
 
 ## A context pack per ticket: what earlier tickets decided and built
 

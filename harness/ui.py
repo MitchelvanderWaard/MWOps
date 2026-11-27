@@ -2603,7 +2603,7 @@ def setup_note(project: str, procs: list[dict]) -> str:
     return note
 
 
-def concept_html(project: str, concept: dict, notes: list[str], plan: dict, phase: int = 0) -> str:
+def concept_html(project: str, concept: dict, notes: list[str], plan: dict, phase: int = 0, trial: str = "") -> str:
     """Het voorstel voor de opzet (of, met 'phase', voor een volgende fase): wat de harness bij goedkeuren zou
     schrijven, en wat het laat staan."""
     items = lambda xs: "<ul>" + "".join(f"<li>{rich_inline(str(x))}</li>" for x in xs) + "</ul>"
@@ -2628,7 +2628,7 @@ def concept_html(project: str, concept: dict, notes: list[str], plan: dict, phas
                    "ticket slaagt alleen als ze allemaal slagen.</p>"
                    + table(["Naam", "Opdracht", "Tijdslimiet"],
                            [[esc(s["name"]), f"<code>{esc(' '.join(s['cmd']))}</code>", f"{s['timeout_s']} s"]
-                            for s in concept["gate"]]))
+                            for s in concept["gate"]]) + trial)
     elif not phase:
         out.append('<h3>De poort (gate)</h3><p class="bad">Geen poort voorgesteld: dan slaagt elk ticket zonder '
                    "controle.</p>")
@@ -2676,15 +2676,62 @@ def concept_html(project: str, concept: dict, notes: list[str], plan: dict, phas
     return "".join(out)
 
 
-def setup_reply_form(project: str) -> str:
+def trial_html(outdir: Path | None, state: dict, concept: dict, live: bool = False) -> str:
+    """De proef van de voorgestelde poort op de code zoals die nu is: de stand per stap, terwijl hij draait ('live')
+    of van de laatste keer."""
+    if not outdir or not concept.get("gate"):
+        return ""
+    if live:
+        prefix = str(state.get("proef") or "")
+        data = gate.read_progress(outdir / f"{prefix}{gate.PROGRESS}", work.alive) if prefix else None
+        return ("<!--poort-->" + gate_html({**data, "dir": outdir, "prefix": prefix}) + "<!--/poort-->") if data else ""
+    trial = bootstrap.trial_of(state, concept)
+    if not trial:
+        return ("<p><small>Deze poort is nog niet geprobeerd op de code zoals die nu is"
+                + (" (de vorige proef was van een eerdere versie van de poort)" if state.get("poortproef") else "")
+                + ".</small></p>")
+    prefix = f"proef{trial['nr']}"
+    data = gate.read_progress(outdir / f"{prefix}{gate.PROGRESS}", work.alive)
+    bad = [s for s in trial["stappen"] if not s["ok"]]
+    head = ('<h4 class="ok">Geprobeerd op de code zoals die nu is: alle stappen slagen</h4>' if not bad else
+            f'<h4 class="bad">Geprobeerd op de code zoals die nu is: {len(bad)} van {len(trial["stappen"])} zakt</h4>')
+    logs = "".join(f'<details><summary>Uitvoer van {esc(s["name"])}</summary><pre class="wrap">'
+                   f'{esc(s.get("excerpt") or "")}</pre></details>' for s in bad if s.get("excerpt"))
+    # Tussen de merktekens: het paneel van de poort, dat de nieuwe pagina met de woorden van het gesprek vertaalt.
+    return (head + ("<!--poort-->" + gate_html({**data, "dir": outdir, "prefix": prefix}) + "<!--/poort-->"
+                    if data else "") + logs
+            + f"<p><small>Proef van {esc(when(str(trial.get('tijd', ''))))}.</small></p>")
+
+
+def setup_reply_form(project: str, concept: dict | None = None, state: dict | None = None) -> str:
+    """Het formulier onder een voorstel. Met 'concept' en 'state' (de opzet zelf, geen volgende fase): de knop om
+    de poort te proberen, en voor elke stap die daarbij zakte een vinkje om hem als bekende fout te merken."""
+    steps = (concept or {}).get("gate") or []
+    trial = bootstrap.trial_of(state or {}, concept) if steps else None
+    bad = [s for s in (trial or {}).get("stappen") or [] if not s["ok"]]
+    marks = ""
+    if bad:
+        marks = ("<p><b>Stappen van de poort die nu al zakken</b></p>" + "".join(
+            f'<p><label style="font-weight:normal"><input type="checkbox" name="bekend_{i}" value="{esc(s["name"])}">'
+            f"Bekende fout: laat tickets slagen zolang <code>{esc(s['name'])}</code> zakt. De markering verdwijnt "
+            "vanzelf zodra de stap slaagt.</label></p>" for i, s in enumerate(bad))
+                 + "<p><small>Zonder vinkje zakt elk ticket op zo'n stap tot hij slaagt. De vinkjes gelden bij "
+                 "goedkeuren. "
+                 + ("De sessie kent deze uitslag al." if trial.get("gemeld") else
+                    "De uitslag gaat mee met je volgende reactie, ook als je niets typt: de sessie past de poort of de "
+                    "eerste epic er dan op aan.") + "</small></p>")
+    try_button = (
+        '<button name="doe" value="poort" onclick="return confirm(\'Dit draait de opdrachten van de voorgestelde poort '
+        "in je projectmap, op de code zoals die nu is. Er start geen sessie en het voorstel verandert niet. "
+        "Doorgaan?')\">Probeer de poort op de code van nu</button> " if steps else "")
     return ('<form method="post" action="/opzet" enctype="multipart/form-data">' + hidden(project=project)
             + "<label>Je reactie: antwoorden op de vragen, wat er anders moet (een andere poort, een epic erbij of "
             'eraf, iets in CLAUDE.md)<textarea name="tekst" rows="7"></textarea></label>'
-            + docs_input("Extra documenten (mag leeg)")
+            + docs_input("Extra documenten (mag leeg)") + marks
             + '<p><button name="doe" value="verder">Stuur en laat het voorstel bijwerken</button> '
             '<button name="doe" value="akkoord" onclick="return confirm(\'Goedkeuren? De harness schrijft CLAUDE.md, '
             "de velden in het profiel en de epics, voor zover ze er nog niet zijn. Er start geen sessie.')\">Keur goed "
-            "en laat het schrijven</button> "
+            "en laat het schrijven</button> " + try_button +
             '<button name="doe" value="stop" onclick="return confirm(\'Stoppen zonder iets te schrijven?\')">Stop '
             "zonder iets te schrijven</button></p>"
             "<p><small>Wat je in het vak schreef, gaat bij goedkeuren niet mee; stuur het eerst.</small></p></form>")
@@ -2838,7 +2885,11 @@ def page_setup(project: str) -> str:
                       else "; de opzet leest alleen wat er al is") + f'. <a href="{research_url(project)}">Naar het '
                    "onderzoek</a>.</small></p>")
     cost = f"<p><small>Kosten van deze opzet tot nu toe: ${float(state.get('total') or 0):.2f}</small></p>"
-    if where == "loopt":
+    if where == "loopt" and state.get("proef"):
+        read = bootstrap.read_concept(outdir) if outdir else None
+        out.append('<h2 class="busy">De voorgestelde poort draait op de code zoals die nu is</h2>'
+                   + (trial_html(outdir, state, read[0], live=True) if read else ""))
+    elif where == "loopt":
         out.append('<h2 class="busy">De sessie stelt de opzet op of werkt hem bij</h2>')
     elif where == "vraag":
         read = bootstrap.read_concept(outdir) if outdir else None
@@ -2847,8 +2898,10 @@ def page_setup(project: str) -> str:
         if read:
             out.append(f'<h2 class="busy">Voorstel{f" voor fase {nr}" if nr else ""}: wacht op jou (ronde '
                        f'{esc(str(state.get("asks", 1)))})</h2><div class="plan">'
-                       f'{concept_html(project, read[0], read[1], bootstrap.writes(profile, read[0], kind), nr)}'
-                       "</div>" + setup_reply_form(project) + cost)
+                       + concept_html(project, read[0], read[1], bootstrap.writes(profile, read[0], kind), nr,
+                                      "" if nr else trial_html(outdir, state, read[0]))
+                       + "</div>" + (setup_reply_form(project) if nr else
+                                     setup_reply_form(project, read[0], state)) + cost)
         else:
             out.append('<p class="bad">Het voorstel is niet te lezen.</p>')
     elif where == "klaar":
@@ -2875,6 +2928,9 @@ def do_setup(form: dict) -> tuple[str, str]:
     if project not in projects():
         return "Onbekend project.", ""
     where = setup_url(project)
+    if action == "vergeet":                            # een bekende fout van de poort telt weer gewoon mee
+        gone = gate.forget_known(project, [form.get("stap", "")], "door de eigenaar")
+        return ("" if gone else "Deze stap is geen bekende fout (meer)."), where
     profile = load_profile(project)
     stand, outdir, state = setup_state(project, processes(fresh=True)[0])
     job = lambda args: (start_job(project, f"setup-{bootstrap.IDENT}", ["setup", "--project", project, *args])[0],
@@ -2884,7 +2940,8 @@ def do_setup(form: dict) -> tuple[str, str]:
             return "Er is geen voorstel dat op jou wacht.", where
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = bootstrap.stop(profile) if action == "stop" else bootstrap.accept(profile)
+            code = bootstrap.stop(profile) if action == "stop" else bootstrap.accept(profile, known=[
+                str(v) for k, v in sorted(form.items()) if k.startswith("bekend_") and isinstance(v, str)])
         return ("" if code in (0, 1) else out.getvalue().strip()), where
     if action in ("begin", "fase"):
         if stand in ("loopt", "vraag"):
@@ -2910,14 +2967,20 @@ def do_setup(form: dict) -> tuple[str, str]:
         return job(args + [x for path in paths for x in ("--doc", path)] + (["--model", model] if model else []))
     if stand != "vraag":
         return "Het voorstel wacht niet (meer) op jou.", where
+    if action == "poort":
+        return job(["--try-gate"])
     paths, links, error = collect_docs(project, form)
     if error:
         return error, where
     text = with_links(form.get("tekst", ""), links)
-    if not text and not paths:
+    # Een proef van de poort waarin iets zakte en die de sessie nog niet kent, gaat mee: ook zonder tekst.
+    read = bootstrap.read_concept(outdir) if outdir else None
+    trial = bootstrap.trial_of(state, read[0]) if read else None
+    unsent = bool(trial) and not trial.get("gemeld") and any(not s["ok"] for s in trial["stappen"])
+    if not text and not paths and not unsent:
         return "Schrijf een reactie of voeg een document toe.", where
     args = []
-    if text:
+    if text or unsent:
         file = outdir / f"answer_{state.get('asks', 1)}.txt"
         file.write_text(text, encoding="utf-8")
         args += ["--answer-file", str(file)]
@@ -3329,7 +3392,7 @@ def since(start) -> str:
 
 
 GATE_MARK = {gate.PASSED: ("✓", "ok"), gate.FAILED: ("✗", "bad"), gate.BROKEN: ("✗", "bad"),
-             gate.BUSY: ("●", "busy puls"), gate.SKIPPED: ("–", "muted")}
+             gate.BUSY: ("●", "busy puls"), gate.SKIPPED: ("–", "muted"), gate.KNOWN: ("!", "busy")}
 
 
 def gate_items(rows: list[dict], state: str, ident: str) -> str:
@@ -3386,9 +3449,9 @@ def gate_html(item: dict) -> str:
         bits = [state]
         if state == gate.BUSY and step.get("start"):
             bits.append(since(step["start"]))
-        elif state in (gate.PASSED, gate.FAILED) and step.get("seconds") is not None:
+        elif state in (gate.PASSED, gate.FAILED, gate.KNOWN) and step.get("seconds") is not None:
             bits.append(span(step["seconds"]))
-        if state == gate.FAILED and step.get("rc") is not None:
+        if state in (gate.FAILED, gate.KNOWN) and step.get("rc") is not None:
             bits.append(f"code {step['rc']}")
         if step.get("log") and item.get("dir"):
             try:

@@ -662,6 +662,22 @@ def stage_row(project: str, eid: str, s: dict, plan: int = 0, upto: int = 0, her
     return "".join(out) + "</div>"
 
 
+def known_html(project: str, back: str) -> str:
+    """De stappen van de poort die als bekende fout gemerkt zijn: zolang ze zakken, slagen tickets toch."""
+    marks = ui.gate.known(project)
+    out = []
+    for step, info in marks.items():
+        since = ui.when(str(info.get("sinds", "")))
+        out.append(band(
+            "plain", "Known failing check", f"The gate step <code>{esc(step)}</code> fails and does not count",
+            f"<p>It already failed before the harness came in (marked {esc(since)}). Tickets pass while it fails; the "
+            "mark clears itself the first time the step passes.</p>"
+            f'<form method="post" action="/opzet" onsubmit="return confirm(\'From now on every ticket fails while '
+            f"this step fails. Go on?')\">" + ui.hidden(project=project, doe="vergeet", stap=step, back=back)
+            + "<button>Count this step again</button></form>"))
+    return "".join(out)
+
+
 def loose_html(project: str) -> str:
     """Vóór het eerste ticket: wat er in de projectmap niet is vastgelegd. Dat is werk van de eigenaar van vóór de
     harness; daarna houdt elke run zelf bij wat er vooraf al gewijzigd was."""
@@ -707,6 +723,7 @@ def page_work(project: str, show: str = "") -> str:
            '<div class="chips">' + "".join(
                f'<a class="btn chip{" on" if key == show else ""}" href="{work_url(project, key)}">{label} {counts[key]}</a>'
                for key, label in FILTERS) + "</div>"]
+    out.append(known_html(project, work_url(project, show)))
     if not any(row["ticket"] in states for row in v["rows"]):      # nog geen enkel ticket heeft gedraaid
         out.append(loose_html(project))
     for epic in v["epics"]:
@@ -1787,8 +1804,45 @@ WORDS = (
     ("x", "<b>Wat er nu al is</b>", "<b>What is there today</b>"),
     ("x", "<p>Je CLAUDE.md is niet veranderd. Het voorstel van de opzet staat in ",
      "<p>Your CLAUDE.md was not changed. The proposal of the setup is in "),
+    # de voorgestelde poort proberen op de code van nu, en bekende fouten (bootstrap.try_gate, gate.known)
+    ("x", ">De voorgestelde poort draait op de code zoals die nu is</h2>",
+     ">The proposed gate is running on the code as it is now</h2>"),
+    ("r", r"<p><small>Deze poort is nog niet geprobeerd op de code zoals die nu is"
+     r"( \(de vorige proef was van een eerdere versie van de poort\))?\.</small></p>",
+     lambda m: "<p><small>This gate has not been tried on the code as it is now"
+     + (" (the last try was of an earlier version of the gate)" if m.group(1) else "") + ".</small></p>"),
+    ("x", ">Geprobeerd op de code zoals die nu is: alle stappen slagen</h4>",
+     ">Tried on the code as it is now: every step passes</h4>"),
+    ("r", r">Geprobeerd op de code zoals die nu is: (\d+) van (\d+) zakt</h4>",
+     r">Tried on the code as it is now: \1 of \2 fails</h4>"),
+    ("x", "<details><summary>Uitvoer van ", "<details><summary>Output of "),
+    ("r", r"<p><small>Proef van ([^<]*)\.</small></p>", r"<p><small>Tried on \1.</small></p>"),
+    ("x", "<p><b>Stappen van de poort die nu al zakken</b></p>", "<p><b>Gate steps that already fail</b></p>"),
+    ("r", r">Bekende fout: laat tickets slagen zolang <code>([^<]*)</code> zakt\. De markering verdwijnt vanzelf zodra "
+     r"de stap slaagt\.</label>",
+     r">Known failure: let tickets pass while <code>\1</code> fails. The mark clears itself as soon as the step "
+     r"passes.</label>"),
+    ("x", "<p><small>Zonder vinkje zakt elk ticket op zo'n stap tot hij slaagt. De vinkjes gelden bij goedkeuren. ",
+     "<p><small>Without a tick every ticket fails on such a step until it passes. The ticks apply when you approve. "),
+    ("x", "De sessie kent deze uitslag al.</small></p>", "The session already knows this result.</small></p>"),
+    ("x", "De uitslag gaat mee met je volgende reactie, ook als je niets typt: de sessie past de poort of de eerste "
+     "epic er dan op aan.</small></p>", "The result goes along with your next reply, also when you type nothing: the "
+     "session then adjusts the gate or the first epic to it.</small></p>"),
+    ("x", ">Probeer de poort op de code van nu</button>", ">Try the gate on the code as it is</button>"),
+    ("x", "Dit draait de opdrachten van de voorgestelde poort in je projectmap, op de code zoals die nu is. Er start "
+     "geen sessie en het voorstel verandert niet. Doorgaan?", "This runs the commands of the proposed gate in your "
+     "project folder, on the code as it is now. No session starts and the proposal does not change. Go on?"),
+    ("x", "<li>bekende fouten van de poort (tellen niet mee zolang ze zakken): ",
+     "<li>known failures of the gate (do not count while they fail): "),
+    ("r", r"de bekende fouten zijn niet gemerkt, want de poort uit het voorstel staat niet in het profiel; doe het "
+     r"later met: ", "the known failures were not marked, because the gate from the proposal is not in the profile; "
+     "do it later with: "),
+    ("x", " · gezakt (bekend)", " · failed (known failure, does not count)"),
     ("x", "<summary>De tekst</summary>", "<summary>The text</summary>"), ("x", "<h3>De poort (gate)</h3>", "<h3>The gate</h3>"),
     ("x", "<th>Opdracht</th>", "<th>Command</th>"), ("x", "<th>Tijdslimiet</th>", "<th>Time limit</th>"),
+    ("x", "<p>Deze opdrachten draait de harness na elk ticket in de projectmap; een ticket slaagt alleen als ze "
+     "allemaal slagen.</p>", "<p>The harness runs these commands in the project folder after every ticket; a "
+     "ticket only passes when all of them pass.</p>"),
     ("x", "<h3>Aanwijzing voor opdrachten (command_hint)</h3>", "<h3>Hint for commands (command_hint)</h3>"),
     ("x", "<h3>Wat goedkeuren niet schrijft</h3>", "<h3>What approving does not write</h3>"),
     ("t", "Je reactie: antwoorden op de vragen, wat er anders moet", "Your reply: answers, what should be different "
@@ -1871,6 +1925,13 @@ WORDS = (
 
 def translate(text: str) -> str:
     """De vaste tekst van een pagina uit ui.py in het Engels. Wat hier niet staat, blijft zoals het was."""
+    def panel(m) -> str:                               # het paneel van een poort: de woorden van LOG
+        part = m.group(1)
+        for old, new in LOG:
+            part = re.sub(old, new, part)
+        return part
+
+    text = re.sub(r"<!--poort-->(.*?)<!--/poort-->", panel, text, flags=re.S)
     for kind, old, new in WORDS:
         if kind == "x":
             text = text.replace(old, new)
@@ -2130,6 +2191,12 @@ LOG = (
      + (" at " if m.group(0).endswith(" op ") else "")),
     (r"beschermde bestanden", "protected files"), (r"</b> · ongewijzigd", "</b> · unchanged"),
     (r"</b> · worden gecontroleerd", "</b> · being checked"), (r"</b> · gewijzigd", "</b> · changed"),
+    # de stand van een stap van de poort
+    (r"</b> · gezakt \(bekend\)", "</b> · failed (known failure, does not count)"),
+    (r"</b> · geslaagd", "</b> · passed"), (r"</b> · gezakt", "</b> · failed"),
+    (r"</b> · niet gedraaid", "</b> · not run"), (r"</b> · overgeslagen", "</b> · skipped"),
+    (r"</b> · afgebroken", "</b> · interrupted"), (r"</b> · wacht(?= ·|<)", "</b> · waiting"),
+    (r"</b> · bezig(?= ·|<)", "</b> · running"),
     (r"(\d+) van (\d+) klaar", r"\1 of \2 done"), (r"(\d+) gezakt</span>", r"\1 failed</span>"),
     (r" · nu: <b>", " · now: <b>"), (r'title="geslaagd bij herhaling"', 'title="passed on a retry"'),
     (r'title="wordt herhaald"', 'title="being repeated"'),

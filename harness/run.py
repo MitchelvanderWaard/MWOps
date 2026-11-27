@@ -998,7 +998,7 @@ def _land(profile: dict, ticket: dict, outdir: Path, state: dict, env: dict, wor
                 # De beschermde bestanden tegenover de projectmap van nu: wat andere tickets er met toestemming aan
                 # wijzigden hoort erbij, wat dit ticket eraan wijzigde niet (behalve 'mag_wijzigen').
                 gate = run_gate(profile, workdir, outdir, snapshot(root, profile), ticket["allow"],
-                                prefix=f"{tag}_gate", scope=scope, changed=changed)
+                                prefix=f"{tag}_gate", scope=scope, changed=changed, clear=True)
                 if chat.tags(outdir):
                     chat.note(outdir, chat.tags(outdir)[-1], "Poort na samenvoegen geslaagd" if gate["ok"] else
                               "Poort na samenvoegen gezakt", gate["summary"], gate["ok"])
@@ -1220,7 +1220,7 @@ def _run_loop(profile: dict, ticket: dict, outdir: Path, snap: dict, state: dict
                 continue
             gate = {"ok": False, "failed_step": "", "summary": ""} if stop else \
                 run_gate(profile, root, outdir, snap, ticket["allow"], prefix=f"{tag}_gate", scope=scope,
-                         changed=work.changed_now(root, outdir), permit=True)
+                         changed=work.changed_now(root, outdir), permit=True, clear=True)
             if lacking and gate["ok"]:
                 gate = notes.failed(gate, lacking, profile, ticket)   # de rest slaagde; zonder notities telt het niet
                 add_step(outdir, f"{tag}_gate", "notities", False, "; ".join(lacking))

@@ -84,13 +84,46 @@ import run  # noqa: E402
 import survey  # noqa: E402
 import work  # noqa: E402
 from common import HOME, RUNS, listval, load_profile, read_ledger, stamp  # noqa: E402
-from gate import readable, run_gate  # noqa: E402
+from gate import forget_known, known as known_marks, mark_known, readable, run_gate, solved  # noqa: E402
+
+
+def cmd_gate_known(args, profile) -> int:
+    """De bekende fouten van de poort: een stap merken, een markering weghalen, of tonen wat er staat."""
+    name, steps = profile["name"], [s["name"] for s in profile["gate"]]
+    wrong = [s for s in args.known if s not in steps]
+    if wrong:
+        print(f"De poort van {name} heeft geen stap {', '.join(wrong)} (wel: {', '.join(steps) or 'geen'}). Er is "
+              "niets gewijzigd.")
+        return 2
+    if args.known:
+        mark_known(name, {s: None for s in args.known})
+    gone = forget_known(name, args.forget, "door de eigenaar")
+    missing = [s for s in args.forget if s not in gone]
+    if missing:
+        print("Geen bekende fout, dus niets weg te halen: " + ", ".join(missing))
+    marks = known_marks(name)
+    if marks:
+        print(f"Bekende fouten van de poort van {name} (tickets slagen zolang deze stappen zakken; de markering "
+              "verdwijnt zodra de stap slaagt):")
+        for step, info in marks.items():
+            print(f"  {step}: sinds {info.get('sinds', '')}"
+                  + ("" if step in steps else " (deze stap staat niet meer in de poort)"))
+    else:
+        print(f"De poort van {name} heeft geen bekende fouten: elke stap telt mee.")
+    for item in solved(name)[-5:]:
+        print(f"  eerder: {item.get('naam')} van {item.get('sinds')} tot {item.get('opgelost')} ({item.get('door')})")
+    return 0
 
 
 def cmd_gate(args, profile) -> int:
     """De poort los draaien. Binnen een ticketsessie worden de beschermde bestanden meegecontroleerd, en geldt
     dezelfde selectie op de gewijzigde bestanden als in de poort na de sessie. Los gestart: altijd volledig."""
     run_dir = os.environ.get("HARNESS_RUN_DIR")
+    if args.known or args.forget or args.marks:
+        if run_dir:
+            print("Binnen een ticketsessie zijn de bekende fouten van de poort niet te wijzigen.")
+            return 2
+        return cmd_gate_known(args, profile)
     workdir = Path(args.workdir or os.environ.get("HARNESS_WORKDIR") or profile["root"]).resolve()
     snap = allow = scope = changed = None
     if run_dir and (Path(run_dir) / "snapshot.json").exists():
@@ -103,8 +136,10 @@ def cmd_gate(args, profile) -> int:
             scope = json.loads((Path(run_dir) / "scope.json").read_text(encoding="utf-8"))
             changed = work.changed_now(workdir, Path(run_dir))
     outdir = Path(run_dir) / "agent_gate" if run_dir else RUNS / profile["name"] / "_gate" / stamp()
+    # Los gestart in de projectmap zelf beslist deze poort over het project: een bekende fout die nu slaagt, is weg.
     result = run_gate(profile, workdir, outdir, snap, allow, prefix=stamp(), scope=scope, changed=changed,
-                      permit=os.environ.get("HARNESS_PERMIT") == "1")
+                      permit=os.environ.get("HARNESS_PERMIT") == "1",
+                      clear=not run_dir and workdir == Path(profile["root"]).resolve())
     # Binnen een ticketsessie: het log van een gezakte stap staat in de logmap, waar de sessie niet mag lezen. Ze
     # krijgt het pad van een kopie in de leesmap van haar run (HARNESS_READ_DIR, zie run.read_dir).
     reads = os.environ.get("HARNESS_READ_DIR") if run_dir else None
@@ -395,14 +430,20 @@ def cmd_setup(args, profile) -> int:
     """De opzet: het voorstel voor CLAUDE.md, de poort, het profiel en de epics beginnen of erop reageren,
     goedkeuren (de harness schrijft), stoppen, of (zonder iets) de stand tonen."""
     chosen = [bool(args.request or args.file or args.start or args.next_phase),
-              args.answer is not None or bool(args.answer_file), args.accept, args.stop]
+              args.answer is not None or bool(args.answer_file), args.accept, args.stop, args.try_gate]
     if sum(chosen) > 1:
-        print("Kies één ding: een aanwijzing (begin), --answer (reageer), --accept (goedkeuren) of --stop.")
+        print("Kies één ding: een aanwijzing (begin), --answer (reageer), --try-gate (de poort proberen), "
+              "--accept (goedkeuren) of --stop.")
+        return 2
+    if args.known and not args.accept:
+        print("--known hoort bij --accept: het merkt stappen die bij de proef van de poort zakten.")
         return 2
     if args.stop:
         return bootstrap.stop(profile)
+    if args.try_gate:
+        return bootstrap.try_gate(profile)
     if args.accept:
-        return bootstrap.accept(profile)
+        return bootstrap.accept(profile, known=[x for item in args.known for x in listval(item)])
     if args.answer is not None or args.answer_file:
         text = Path(args.answer_file).read_text(encoding="utf-8") if args.answer_file else args.answer
         return bootstrap.converse(profile, answers=text, docs=args.doc, dry=args.dry_run)
@@ -607,6 +648,11 @@ def main() -> int:
     p.add_argument("--accept", action="store_true", help="keur het voorstel goed: de harness schrijft CLAUDE.md, het "
                                                          "profiel en de epics, voor zover ze er nog niet zijn")
     p.add_argument("--stop", action="store_true", help="stop zonder iets te schrijven")
+    p.add_argument("--try-gate", action="store_true", help="draai de poort uit het voorstel op de code zoals die nu "
+                                                            "is (geen sessie; er wordt niets geschreven)")
+    p.add_argument("--known", action="append", default=[], metavar="STAP",
+                   help="met --accept: een stap die bij die proef zakte is een bekende fout; tickets slagen zolang "
+                        "hij zakt, en de markering verdwijnt zodra hij slaagt (mag vaker)")
     p.add_argument("--model", default="", help="een ander model dan 'planner' uit het profiel")
     p.add_argument("--effort", default="", help="een andere effort")
     p.add_argument("--dry-run", action="store_true", help="toon opdracht en prompt, start niets")
@@ -634,6 +680,11 @@ def main() -> int:
     p.add_argument("--patch", action="store_true", help="toon ook de regels zelf")
     p = add("gate", help="de poort draaien")
     p.add_argument("--workdir")
+    p.add_argument("--known", action="append", default=[], metavar="STAP",
+                   help="merk een stap die nu al zakt als bekende fout: tickets slagen zolang hij zakt, en de "
+                        "markering verdwijnt zodra hij slaagt (mag vaker; draait de poort niet)")
+    p.add_argument("--forget", action="append", default=[], metavar="STAP", help="haal die markering weg")
+    p.add_argument("--marks", action="store_true", help="toon de bekende fouten, draai de poort niet")
     for name, text in (("selftest", "testset controleren zonder model"), ("eval", "testset draaien")):
         p = add(name, help=text)
         p.add_argument("--split", help="dev of heldout")
