@@ -1867,7 +1867,11 @@ def research_state(project: str, procs: list[dict]) -> tuple[str, Path | None, d
     achter en noemt een opdracht die net klaar is nog even; daarom telt alleen een proces dat nu nog leeft."""
     found = research.current(project)
     where = research.situation(found[1]) if found else ""
-    if any(p["project"] == project and p["command"] == "research" and work.alive(p["pid"]) for p in procs):
+    live = {str(p["pid"]) for p in procs if p["project"] == project and p["command"] == "research"
+            and work.alive(p["pid"])}
+    # Een onderzoek met 'daarna: opzet' start de opzet in zijn eigen proces: is het onderzoek zelf klaar, dan is
+    # dat proces de opzet, niet het onderzoek.
+    if live and not (where == "klaar" and found and str(found[1].get("pid")) in live):
         where = "loopt"
     return where, (found[0] if found else None), (found[1] if found else {})
 
@@ -2951,7 +2955,24 @@ def page_setup(project: str) -> str:
                    f"({esc(bootstrap.BLUEPRINT_DOC)} in de projectmap) en de stand per fase:</p>"
                    + progress_rows(project, phases))
     r_where, _, r_state = research_state(project, procs)
-    if r_where in ("loopt", "vraag", "onderbroken"):
+    planned = (r_where in ("loopt", "vraag", "onderbroken") and r_state.get("daarna") == bootstrap.IDENT
+               and where not in ("loopt", "vraag"))
+    if planned:
+        url = research_url(project)
+        what = {"loopt": "Ze start vanzelf zodra het onderzoek en het fundament klaar zijn; je hoeft hier nu niets te "
+                         f'doen. <a href="{url}">Naar het onderzoek</a>.',
+                "vraag": "Ze start vanzelf na het onderzoek, maar het onderzoek wacht eerst op jou: kies de tags op "
+                         f'<a href="{url}">de pagina van het onderzoek</a> en druk op <b>Start het onderzoek naar de '
+                         "aangevinkte tags</b>.",
+                "onderbroken": "Ze start vanzelf na het onderzoek, maar dat is niet af: ga verder op "
+                               f'<a href="{url}">de pagina van het onderzoek</a> met <b>Ga verder met wat nog niet af '
+                               "is</b>."}[r_where]
+        out.insert(0, '<div class="werkt" role="status"><h2 class="busy">De opzet volgt na het onderzoek</h2>'
+                   f"<p>Je keuze voor de opzet staat nog. {what}</p></div>"
+                   + ("" if r_where == "loopt" else
+                      "<p><small>Wil je de opzet toch zonder (verder) onderzoek? Sluit dan eerst het onderzoek af op "
+                      "die pagina; daarna kun je de opzet hier zelf beginnen.</small></p>"))
+    elif r_where in ("loopt", "vraag", "onderbroken"):
         out.append("<p><small>Het onderzoek van dit project is nog niet af"
                    + ("; de opzet start vanzelf zodra het fundament er is" if r_state.get("daarna") == bootstrap.IDENT
                       else "; de opzet leest alleen wat er al is") + f'. <a href="{research_url(project)}">Naar het '
@@ -2989,7 +3010,7 @@ def page_setup(project: str) -> str:
         reason, target, _ = bootstrap.phase_blocker(profile)
         out.append("<h2>Volgende fase</h2>" + (f"<p>{esc(reason)}</p>" if reason else
                                                  setup_phase_form(project, profile, target, phases)))
-    elif where not in ("loopt", "vraag"):
+    elif where not in ("loopt", "vraag") and not planned:
         reason = bootstrap.blocker(profile)
         out.append("<h2>Opzet beginnen</h2>" + (f"<p>{esc(reason)}</p>" if reason else
                                                   folder_html(profile) + setup_start_form(project, profile)))

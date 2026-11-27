@@ -1723,6 +1723,30 @@ WORDS = (
      " What you typed in the box is not sent when you start; send it first."),
     ("x", ">Het onderzoek is niet af</h2>", ">The research is not finished</h2>"),
     ("x", ">Ga verder met wat nog niet af is</button>", ">Continue with what is not done</button>"),
+    # de opzet die na het onderzoek volgt (ui.page_setup)
+    ("x", ">De opzet volgt na het onderzoek</h2>", ">The setup follows the research</h2>"),
+    ("r", r"<p>Je keuze voor de opzet staat nog\. Ze start vanzelf zodra het onderzoek en het fundament klaar zijn; "
+     r"je hoeft hier nu niets te doen\. (<a [^>]*>)Naar het onderzoek</a>\.</p>",
+     r"<p>Your choice for the setup still stands. It starts by itself once the research and its foundation are "
+     r"done; there is nothing to do here now. \1To the research</a>.</p>"),
+    ("r", r"<p>Je keuze voor de opzet staat nog\. Ze start vanzelf na het onderzoek, maar het onderzoek wacht eerst "
+     r"op jou: kies de tags op (<a [^>]*>)de pagina van het onderzoek</a> en druk op <b>Start het onderzoek naar de "
+     r"aangevinkte tags</b>\.</p>",
+     r"<p>Your choice for the setup still stands. It starts by itself after the research, but the research waits "
+     r"for you first: pick the tags on \1the Knowledge page</a> and press <b>Research the ticked tags</b>.</p>"),
+    ("r", r"<p>Je keuze voor de opzet staat nog\. Ze start vanzelf na het onderzoek, maar dat is niet af: ga verder op "
+     r"(<a [^>]*>)de pagina van het onderzoek</a> met <b>Ga verder met wat nog niet af is</b>\.</p>",
+     r"<p>Your choice for the setup still stands. It starts by itself after the research, but that is not "
+     r"finished: go on at \1the Knowledge page</a> with <b>Continue with what is not done</b>.</p>"),
+    ("x", "Wil je de opzet toch zonder (verder) onderzoek? Sluit dan eerst het onderzoek af op die pagina; daarna kun "
+     "je de opzet hier zelf beginnen.", "Want the setup without (more) research? Close the research on that page "
+     "first; then you can start the setup here yourself."),
+    ("r", r"<p><small>Het onderzoek van dit project is nog niet af; de opzet start vanzelf zodra het fundament er is\. "
+     r"(<a [^>]*>)Naar het onderzoek</a>\.</small></p>", r"<p><small>The research of this project is not finished; "
+     r"the setup starts by itself once the foundation is there. \1To the research</a>.</small></p>"),
+    ("r", r"<p><small>Het onderzoek van dit project is nog niet af; de opzet leest alleen wat er al is\. "
+     r"(<a [^>]*>)Naar het onderzoek</a>\.</small></p>", r"<p><small>The research of this project is not finished; "
+     r"the setup only reads what is there already. \1To the research</a>.</small></p>"),
     ("x", ">Sluit af; wat er is blijft staan</button>", ">Close; what exists stays</button>"),
     ("x", "De laatste verkenning is mislukt: ", "The last briefing failed: "),
     ("x", "Het fundament is niet geschreven: ", "The foundation was not written: "),
