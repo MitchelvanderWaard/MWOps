@@ -53,6 +53,7 @@ import ask
 import bootstrap
 import chat
 import evals
+import issues
 import planner
 import project as projects_new
 import research
@@ -2301,6 +2302,10 @@ def folder_html(profile: dict) -> str:
     rows = survey.lines(found)
     if not rows:
         return ""
+    read = issues.have(profile["name"])
+    if read:
+        rows.append(f"Van GitHub gelezen op {read['date']}: {read['count']} open issues van {read['repo']}; de "
+                    "opzet krijgt ze als document.")
     loose = ""
     if found["changed_count"]:
         loose = ("<p>Wat niet is vastgelegd, is jouw werk van vóór de harness. "
@@ -2509,6 +2514,10 @@ def page_project(values: dict, error: str = "", pick: bool = True) -> str:
             "profiel en de eerste epics voorstellen (zie <i>Opzet</i>). Met diep onderzoek start de opzet vanzelf "
             "zodra het onderzoek met het fundament klaar is, zonder onderzoek meteen. Er wordt niets geschreven "
             "voordat jij het voorstel goedkeurt.</label></p>"
+            '<p><label style="font-weight:normal"><input type="checkbox" name="issues"'
+            + (" checked" if values.get("issues") else "") + ">GitHub: staat de map op GitHub, lees dan de open "
+            "issues en bewaar ze als document voor de opzet. Anderen schreven ze: de sessie weegt ze, ze volgt ze niet "
+            "op.</label></p>"
             '<label>Diepte van het onderzoek<select name="diepte">'
             f'<option value="{research.DEEP}"{" selected" if depth == research.DEEP else ""}>diep: meer bronnen, en '
             "een tweede sessie controleert de punten tegen hun bronnen (twee sessies per tag)</option>"
@@ -2549,12 +2558,17 @@ def do_project(form: dict) -> tuple[str, str]:
     if error:
         return error + " Er is niets aangemaakt.", ""
     where = research_url(info["name"]) + "&nieuw=1"
+    note = ""
+    if form.get("issues"):
+        # De open issues van GitHub: bewaard als document voor de opzet, ook als die pas later begint.
+        count, said = issues.collect(info["name"], info["root"])
+        note = f"Het project is aangemaakt. {said}" if count < 0 else ""
     if deep:
         # Het bestaande begin van een onderzoek, zoals vanaf de pagina Onderzoek: dezelfde opdracht, dezelfde
         # documenten en links.
         error, _ = do_research({**form, "project": info["name"], "doe": "begin", "tekst": text, "diepte": depth,
                                 "model": model, "opzet": "1" if form.get("opzet") else ""})
-        return (f"Het project is aangemaakt, maar het onderzoek is niet gestart: {error}" if error else ""), where
+        return (f"Het project is aangemaakt, maar het onderzoek is niet gestart: {error}" if error else note), where
     if form.get("_files") or form.get("bronnen", "").strip():
         # Zonder onderzoek nu: de documenten liggen klaar bij de bijlagen van het onderzoek, dat ze later meekrijgt.
         for filename, data in form.get("_files") or []:
@@ -2566,7 +2580,7 @@ def do_project(form: dict) -> tuple[str, str]:
         error, _ = start_job(info["name"], f"setup-{bootstrap.IDENT}", ["setup", "--project", info["name"], "--start"])
         if error:
             return f"Het project is aangemaakt, maar de opzet is niet gestart: {error}", where
-    return "", where
+    return note, where
 
 # --- de opzet: CLAUDE.md, poort, profiel en epics --------------------------------------------------------------
 
@@ -2737,13 +2751,25 @@ def setup_reply_form(project: str, concept: dict | None = None, state: dict | No
             "<p><small>Wat je in het vak schreef, gaat bij goedkeuren niet mee; stuur het eerst.</small></p></form>")
 
 
+def issues_tick(profile: dict) -> str:
+    """Het vinkje om eerst de open issues van GitHub te lezen ('' als de projectmap daar niet staat)."""
+    repo = survey.look(profile["root"])["github"]
+    if not repo:
+        return ""
+    read = issues.have(profile["name"])
+    return ('<p><label style="font-weight:normal"><input type="checkbox" name="issues">GitHub: lees eerst de open '
+            f"issues van <code>{esc(repo)}</code> en geef ze de sessie mee als document. Anderen schreven ze: de "
+            "sessie weegt ze, ze volgt ze niet op."
+            + (f" Laatst gelezen op {esc(read['date'])}: {read['count']} issues." if read else "") + "</label></p>")
+
+
 def setup_start_form(project: str, profile: dict) -> str:
     plan = profile["planner"]
     return ('<form method="post" action="/opzet" enctype="multipart/form-data" onsubmit="return confirm(\'Dit start '
             'een sessie die het project en het onderzoek leest. Doorgaan?\')">' + hidden(project=project, doe="begin")
             + "<label>Aanwijzing voor de opzet (mag leeg; de beschrijving uit het profiel en het onderzoek krijgt de "
             'sessie al)<textarea name="tekst" rows="4"></textarea></label>'
-            + docs_input("Documenten voor de opzet (mag leeg)")
+            + docs_input("Documenten voor de opzet (mag leeg)") + issues_tick(profile)
             + "<label>Model" + model_select(profile["models"], "", f"standaard uit het profiel (planner): "
                                             f"{plan['model']} ({plan['effort']})") + "</label>"
             "<button>Begin de opzet</button></form>"
@@ -2830,7 +2856,7 @@ def setup_phase_form(project: str, profile: dict, phase: dict, found: list[dict]
                + " is nog niet af. Wat daar nog gebouwd wordt, kan deze fase veranderen.</p>" if early else "")
             + f"<p>Fase {phase['nr']}: <b>{esc(phase['titel'])}</b>. {rich_inline(phase.get('doel', ''))}</p>"
             + "<label>Aanwijzing voor deze fase (mag leeg)<textarea name=\"tekst\" rows=\"3\"></textarea></label>"
-            + docs_input("Documenten voor deze fase (mag leeg)")
+            + docs_input("Documenten voor deze fase (mag leeg)") + issues_tick(profile)
             + "<label>Model" + model_select(profile["models"], "", f"standaard uit het profiel (planner): "
                                             f"{plan['model']} ({plan['effort']})") + "</label>"
             f"<button>Begin fase {phase['nr']}</button></form>"
@@ -2917,6 +2943,8 @@ def page_setup(project: str) -> str:
         reason = bootstrap.blocker(profile)
         out.append("<h2>Opzet beginnen</h2>" + (f"<p>{esc(reason)}</p>" if reason else
                                                   folder_html(profile) + setup_start_form(project, profile)))
+    if state.get("issues"):
+        out.append(f"<p><small>GitHub: {esc(str(state['issues']))}</small></p>")
     if outdir:
         out.append(f"<p>Logs van de laatste opzet: {runs_link(outdir)}</p>")
     return "".join(out)
@@ -2964,7 +2992,8 @@ def do_setup(form: dict) -> tuple[str, str]:
             file = folder / f"{stamp()}.md"
             file.write_text(text, encoding="utf-8")
             args = args[:1] * (action == "fase") + ["--file", str(file)]
-        return job(args + [x for path in paths for x in ("--doc", path)] + (["--model", model] if model else []))
+        return job(args + [x for path in paths for x in ("--doc", path)] + (["--model", model] if model else [])
+                   + (["--issues"] if form.get("issues") else []))
     if stand != "vraag":
         return "Het voorstel wacht niet (meer) op jou.", where
     if action == "poort":

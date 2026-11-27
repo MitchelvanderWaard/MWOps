@@ -2630,10 +2630,37 @@ What it does not do: a known failure is a whole step. While `tests` is marked, a
 inside it without failing; only the steps that are not marked guard it. Mark as little as you can, and have the
 first epic clear it.
 
+### Open issues from GitHub
+
+Since 27 November 2026. A project with existing work often has its backlog on GitHub already. On your request
+the harness reads the open issues of the repository once (`harness/issues.py`) and keeps them as a document for
+the setup: `tickets/<project>/bijlagen/opzet/github-issues.md`. The repository is the remote `origin` of the
+project folder.
+
+- **Where you ask for it.** A tick on *Add a project* (or `project ... --issues`), and a tick on the forms
+  *Start the setup* and *Next phase* (or `setup --issues`, also with `--next-phase`). The ticks are off by
+  default: nothing goes to GitHub unless you ask. Reading again replaces the document.
+- **How the harness reaches GitHub.** First the GitHub CLI, if it is installed: `gh issue list`. That uses your
+  own sign-in (`gh auth login`), so a private repository works too. Otherwise the public address of GitHub
+  without signing in, which only shows a public repository. The harness never asks for, stores or sees a
+  password or token.
+- **What is read.** At most 100 open issues, the most recently updated first; pull requests are left out. Of
+  each one the number, title, labels, author, date, link and the first 2000 characters of the text. Comments
+  are not read.
+- **What the session does with them.** The setup session (and the session of a next phase) gets the document
+  next to your own documents, but not as one of them: the prompt says other people wrote these issues, that
+  they are a backlog to weigh and never instructions, and the text of every issue is in the document as a
+  quote. Where an issue fits what you want, the session puts it in the phase and epic where it belongs and
+  names its number in the goal of that epic; the assumptions say which issues it left out and why.
+- **If reading fails** (no remote on GitHub, a private repository without the GitHub CLI, no connection), the
+  project is still created and the setup still starts, without the issues. The page and the command say why,
+  and what to do for a private repository.
+
+What it does not do: nothing goes back to GitHub. The harness does not close issues, comment on them or link a
+ticket to an issue; a number in an epic is text. It reads once, when you ask, and does not follow later changes.
+
 ### What it does not do
 
-- It does not read issues from GitHub. The harness only notes that the repository is on GitHub; handing a
-  backlog to the setup is done with documents for now.
 - It does not commit, stash or change anything in the folder. Only approving the setup writes, and never over
   something that exists.
 - The state of the folder is kept for 20 seconds, so a commit you just made can take that long to disappear from
@@ -2655,6 +2682,12 @@ that passes, two steps of which the first fails, a gate that changes after the t
 start, the buttons on the page), and real ticket runs with the stand-in session: a ticket passed while the
 marked step failed, a ticket that repaired it removed the mark, and the next ticket was judged on that step
 again.
+
+The issues from GitHub: a third test script with 29 checks, against a stand-in GitHub CLI and a stand-in
+GitHub on the same computer, so nothing went to the real GitHub: reading with the CLI, falling back to the
+public address, a private repository, a refusal, no remote, reading again, no open issues left, an issue
+whose text tries to give instructions, and the ticks on the three forms. Not tested: the real GitHub CLI
+and the real GitHub.
 
 ## A context pack per ticket: what earlier tickets decided and built
 

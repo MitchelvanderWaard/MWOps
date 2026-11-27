@@ -76,6 +76,7 @@ import ask  # noqa: E402
 import bootstrap  # noqa: E402
 import chat  # noqa: E402
 import evals  # noqa: E402
+import issues  # noqa: E402
 import notes  # noqa: E402
 import planner  # noqa: E402
 import project  # noqa: E402
@@ -429,7 +430,7 @@ def cmd_research(args, profile) -> int:
 def cmd_setup(args, profile) -> int:
     """De opzet: het voorstel voor CLAUDE.md, de poort, het profiel en de epics beginnen of erop reageren,
     goedkeuren (de harness schrijft), stoppen, of (zonder iets) de stand tonen."""
-    chosen = [bool(args.request or args.file or args.start or args.next_phase),
+    chosen = [bool(args.request or args.file or args.start or args.next_phase or args.issues),
               args.answer is not None or bool(args.answer_file), args.accept, args.stop, args.try_gate]
     if sum(chosen) > 1:
         print("Kies één ding: een aanwijzing (begin), --answer (reageer), --try-gate (de poort proberen), "
@@ -447,10 +448,10 @@ def cmd_setup(args, profile) -> int:
     if args.answer is not None or args.answer_file:
         text = Path(args.answer_file).read_text(encoding="utf-8") if args.answer_file else args.answer
         return bootstrap.converse(profile, answers=text, docs=args.doc, dry=args.dry_run)
-    if args.request or args.file or args.start or args.next_phase:
+    if args.request or args.file or args.start or args.next_phase or args.issues:
         text = Path(args.file).read_text(encoding="utf-8") if args.file else (args.request or "")
         return bootstrap.converse(profile, request=text, docs=args.doc, model=args.model, effort=args.effort,
-                                  dry=args.dry_run, phase=args.next_phase)
+                                  dry=args.dry_run, phase=args.next_phase, read_issues=args.issues)
     if args.doc:
         found = bootstrap.current(profile["name"])
         if found and bootstrap.situation(found[1]) == "vraag":
@@ -527,6 +528,8 @@ def cmd_project(args) -> int:
         print("\nMet --research zou daarna de verkenning van het onderzoek starten." if args.research else "")
         return 0
     profile = load_profile(name)
+    if args.issues:
+        print("\n" + issues.collect(name, profile["root"])[1])
     print("\nStandaardwaarden (niet in het profiel, uit harness/common.py): " + project.defaults_text(profile))
     todo = project.todo(profile)
     if todo:
@@ -653,6 +656,9 @@ def main() -> int:
     p.add_argument("--known", action="append", default=[], metavar="STAP",
                    help="met --accept: een stap die bij die proef zakte is een bekende fout; tickets slagen zolang "
                         "hij zakt, en de markering verdwijnt zodra hij slaagt (mag vaker)")
+    p.add_argument("--issues", action="store_true",
+                   help="bij het begin (of --next-phase): lees eerst de open issues van de GitHub-repository van de "
+                        "projectmap en geef ze de sessie mee als document")
     p.add_argument("--model", default="", help="een ander model dan 'planner' uit het profiel")
     p.add_argument("--effort", default="", help="een andere effort")
     p.add_argument("--dry-run", action="store_true", help="toon opdracht en prompt, start niets")
@@ -705,6 +711,8 @@ def main() -> int:
     p.add_argument("--file", help="bestand met de beschrijving")
     p.add_argument("--doc", action="append", default=[], help="een document voor het onderzoek (mag vaker)")
     p.add_argument("--research", action="store_true", help="begin meteen het gesprek over de tags (onderzoek per tag)")
+    p.add_argument("--issues", action="store_true",
+                   help="staat de map op GitHub: lees de open issues en bewaar ze als document voor de opzet")
     p.add_argument("--depth", choices=(research.DEEP, research.LIGHT), default=None,
                    help="met --research: diep (standaard) of beknopt")
     p.add_argument("--model", default="", help="met --research: een ander model dan de standaard voor onderzoek")

@@ -1862,6 +1862,16 @@ WORDS = (
     ("t", "Aanwijzing voor de opzet (mag leeg", "Note for the setup (optional; the session already gets the "
      "description from the profile and the research)"),
     ("x", "<button>Begin de opzet</button>", "<button>Start the setup</button>"),
+    # de open issues van GitHub (ui.issues_tick en het formulier Project toevoegen)
+    ("r", r">GitHub: lees eerst de open issues van <code>([^<]*)</code> en geef ze de sessie mee als document\. "
+     r"Anderen schreven ze: de sessie weegt ze, ze volgt ze niet op\.( Laatst gelezen op (\S+): (\d+) issues\.)?</label>",
+     lambda m: f">GitHub: first read the open issues of <code>{m.group(1)}</code> and give them to the session as a "
+               "document. Other people wrote them: the session weighs them, it does not follow them."
+               + (f" Last read on {m.group(3)}: {m.group(4)} issues." if m.group(2) else "") + "</label>"),
+    ("x", ">GitHub: staat de map op GitHub, lees dan de open issues en bewaar ze als document voor de opzet. Anderen "
+     "schreven ze: de sessie weegt ze, ze volgt ze niet op.</label>", ">GitHub: if the folder is on GitHub, read its "
+     "open issues and keep them as a document for the setup. Other people wrote them: the session weighs them, it "
+     "does not follow them.</label>"),
     ("r", r"Eén sessie per ronde, met een plafond van (\S+)\. Er wordt niets geschreven voordat jij het voorstel "
      r"goedkeurt\.", r"One session per round, with a ceiling of \1. Nothing is written before you approve the proposal."),
     ("t", "Aanwijzing voor deze fase (mag leeg)", "Note for this phase (optional)"),
@@ -1971,6 +1981,29 @@ def _nonstop_now(text: str) -> str:
 
 # Zinnen die work.py, common.py, project.py, bootstrap.py en research.py maken en die de pagina toont.
 REASONS = (
+    # de open issues van GitHub (issues.collect)
+    (r"(\d+) open issues van (\S+) gelezen \(met de GitHub CLI\); de opzet krijgt ze als document\.",
+     r"\1 open issues of \2 read (with the GitHub CLI); the setup gets them as a document."),
+    (r"(\d+) open issues van (\S+) gelezen \(openbaar, zonder aanmelding\); de opzet krijgt ze als document\.",
+     r"\1 open issues of \2 read (public, without signing in); the setup gets them as a document."),
+    (r"Van GitHub gelezen op (\S+): (\d+) open issues van (\S+); de opzet krijgt ze als document\.",
+     r"Read from GitHub on \1: \2 open issues of \3; the setup gets them as a document."),
+    (r"(\S+) heeft geen open issues\.", r"\1 has no open issues."),
+    (r"De open issues zijn niet gelezen: de projectmap heeft geen remote (&#x27;|')origin(&#x27;|') op GitHub\.",
+     "The open issues were not read: the project folder has no remote 'origin' on GitHub."),
+    (r"De open issues van (\S+) zijn niet gelezen: ", r"The open issues of \1 were not read: "),
+    (r"GitHub kent deze repository niet of hij is privé", "GitHub does not know this repository, or it is private"),
+    (r"GitHub weigert nu verzoeken zonder aanmelding", "GitHub refuses requests without signing in right now"),
+    (r"GitHub antwoordde met code (\d+)", r"GitHub answered with code \1"),
+    (r"GitHub is niet te bereiken", "GitHub cannot be reached"),
+    (r"de GitHub CLI \(gh\) is niet geïnstalleerd", "the GitHub CLI (gh) is not installed"),
+    (r"de GitHub CLI gaf geen antwoord", "the GitHub CLI gave no answer"),
+    (r"de GitHub CLI meldde: ", "the GitHub CLI said: "),
+    (r"Voor een privé-repository: installeer de GitHub CLI en meld je aan met (&#x27;|')gh auth login(&#x27;|')\. De "
+     r"harness gebruikt dan jouw aanmelding en ziet zelf geen wachtwoord of token\.",
+     "For a private repository: install the GitHub CLI and sign in with 'gh auth login'. The harness then uses your "
+     "sign-in and never sees a password or token itself."),
+    (r"Het project is aangemaakt\. ", "The project was created. "),
     (r"status is niet 'klaar'", "the status is not 'klaar' (ready)"),
     (r"sectie '(\w+)' is leeg", r"section '\1' is empty"),
     (r"er staan nog open vragen in", "it still has open questions"),
