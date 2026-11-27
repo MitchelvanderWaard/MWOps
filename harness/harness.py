@@ -644,7 +644,7 @@ def main() -> int:
     p.add_argument("name", help="naam van het nieuwe profiel: kleine letters, cijfers, - en _")
     p.add_argument("description", nargs="?", help="wat het project is en wat je ermee wilt")
     p.add_argument("--root", required=True, help="de projectmap: een bestaande map, of een nieuwe die de harness "
-                                                 "leeg aanmaakt (de map erboven moet bestaan)")
+                                                 "leeg aanmaakt (met de mappen erboven die er nog niet zijn)")
     p.add_argument("--file", help="bestand met de beschrijving")
     p.add_argument("--doc", action="append", default=[], help="een document voor het onderzoek (mag vaker)")
     p.add_argument("--research", action="store_true", help="begin meteen het gesprek over de tags (onderzoek per tag)")

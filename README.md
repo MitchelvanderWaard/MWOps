@@ -2156,7 +2156,9 @@ python harness/harness.py project mygame --root "C:\Projects\mygame" "..." --dry
 
 1. **Name, folder, description, documents.** The name becomes the file name of the profile: lower-case letters,
    digits, `-` and `_`, at most 40 characters. The project folder is an existing folder, or a new one: then the
-   harness creates only that last folder, empty, and the folder above it must already exist.
+   harness creates it empty, together with the folders above it that do not exist yet. On the page you do not
+   have to type the path: *Browse…* next to the field opens the folder window of the system on the computer the
+   harness runs on, and what you pick lands in the field (see *Picking the folder* below).
 2. **The profile.** `projects/<name>.json` gets only `root` and `description` (your description, with the links
    you gave). For the rest the default values from `harness/common.py` apply; the page and the command name them
    (tickets: opus medium and then opus high, $3 per session; planner opus high; research opus high, $5 per
@@ -2204,14 +2206,16 @@ a project still give an error.
 ### What is checked
 
 The page can be operated from a second device (`--lan control`). That is why creating writes only
-`projects/<name>.json` and creates at most the one project folder you typed (only the last folder of the path),
-and only when everything is right. Refused are:
+`projects/<name>.json` and creates at most the project folder you gave, with the folders above it that do not
+exist yet (all empty), and only when everything is right. The checks below hold for the project folder itself;
+since 27 November 2026 a missing folder above it is no longer a refusal. Refused are:
 
 - a name that already exists (also with different capitals), a name that Windows itself uses (`con`, `nul`,
   ...), and a name for which there are still folders in `runs/`, `tickets/` or `kennis/` (those would fill the
   new project right away);
 - a path without a drive, a network path, a path with `.` or `..`, characters that cannot be in a folder name, a
-  file, a whole drive, your user folder or a folder above it, the folders of Windows and of programs;
+  file (also as one of the folders above), a whole drive or a drive that does not exist, your user folder or a
+  folder above it, the folders of Windows and of programs;
 - **the harness folder and everything inside or above it.** There is no reason to put a real project there: a
   session there may read the harness, and the harness's bans on changing apply only to `harness/`, `projects/`,
   `tickets/` and `evals/`. A link (junction) to such a folder counts as that folder;
@@ -2219,7 +2223,26 @@ and only when everything is right. Refused are:
 
 A refusal leaves nothing behind: no profile, no folder, nothing in `runs/`, `tickets/` or `kennis/`. Paths of
 documents are checked before anything is written. The profile is written with a command that fails if the file
-already exists, and if that does not work, the folder that had just been created disappears again.
+already exists, and if that does not work, the folders that had just been created disappear again.
+
+### Picking the folder
+
+Since 27 November 2026 the form has a button *Browse…* next to the field *Project folder*. It asks the harness
+to open the folder window of the system (`pick_folder` in `harness/ui.py`): the window opens on the computer
+the harness runs on, starts in the folder that is in the field (or the nearest folder above it that exists,
+otherwise next to your latest project, otherwise your user folder), and what you pick is put in the field. In
+that window you can also make a new folder. The field stays a normal text field: you can still type or paste a
+path, or add `\name` behind a picked folder to get a new folder inside it.
+
+- Picking writes nothing and checks nothing; the folder is checked when you create the project, as above. Under
+  the field the page does say whether the picked folder is empty, because a project works in the folder
+  itself: picking `Documents` makes `Documents` the project folder.
+- The window is a process of its own (Python's `tkinter`; on Windows without it, the folder window of Windows
+  Forms through PowerShell). One window at a time; while it is open the rest of the page keeps working. After
+  15 minutes the page closes it.
+- **Only on the computer itself.** A device on the home network does not get the button, and the address
+  behind it (`/kies-map`) answers such a device with a refusal: the window would open on the computer, not on
+  that device. There you type the path.
 
 ### What it does not do
 

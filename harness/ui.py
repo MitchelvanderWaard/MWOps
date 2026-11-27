@@ -113,6 +113,8 @@ input, select, textarea { display: block; width: 100%; box-sizing: border-box; f
                           margin-top: 3px; color: var(--fg); background: var(--bg); border: 1px solid var(--line) }
 textarea { font: 13px/1.4 ui-monospace, Consolas, monospace } button { font: inherit; padding: 6px 14px }
 input[type=checkbox] { display: inline; width: auto; margin: 0 6px 0 0 }
+.kies { display: flex; gap: 8px; align-items: stretch; margin-top: 3px; font-weight: normal }
+.kies input { flex: 1; min-width: 0; margin-top: 0 } .kies button { flex: none; white-space: nowrap }
 .note { border-left: 3px solid var(--busy); padding: 4px 10px; background: var(--soft) }
 .plan { border: 1px solid var(--line); border-radius: 6px; padding: 4px 14px 10px; margin: 8px 0 }
 .plan h3 { margin: 14px 0 4px } details.taak { margin: 4px 0; padding: 4px 8px; border: 1px solid var(--line);
@@ -2314,7 +2316,128 @@ def created_html(project: str, profile: dict, where: str) -> str:
             + setup_html(project, profile) + "</div>")
 
 
-def page_project(values: dict, error: str = "") -> str:
+# Het venster van het systeem om een map te kiezen. Het draait als eigen proces: Tk hoort in de hoofddraad van een
+# proces, en de pagina beantwoordt verzoeken in draden. Uitvoer: de gekozen map (leeg = afgebroken); 3 = geen venster.
+PICK_TK = r"""
+import sys
+try:
+    import tkinter
+    from tkinter import filedialog
+    root = tkinter.Tk()
+except Exception:
+    sys.exit(3)
+root.withdraw()
+root.attributes("-topmost", True)      # het venster komt van een achtergrondproces: anders opent het achter de browser
+root.update()
+path = filedialog.askdirectory(parent=root, initialdir=sys.argv[1] or None, title=sys.argv[2], mustexist=True)
+root.destroy()
+sys.stdout.buffer.write((path or "").encode("utf-8"))
+"""
+# Zonder tkinter, op Windows: het venster van Windows Forms. De beginmap en de titel komen uit de omgeving.
+PICK_PS = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; "
+           "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = $env:MWOPS_PICK_TITLE; "
+           "$d.SelectedPath = $env:MWOPS_PICK_START; $d.ShowNewFolderButton = $true; "
+           "$top = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; "
+           "if ($d.ShowDialog($top) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }; $top.Dispose()")
+PICK_TITLE = "Kies de projectmap"    # de titel van het venster; ui2.serve() zet de Engelse
+PICK_LOCK = threading.Lock()         # één venster tegelijk
+PICK_WAIT_S = 900                    # zo lang mag het venster open staan; daarna sluit de pagina het
+
+
+def pick_start(text: str) -> str:
+    """Waar het venster opent: de map uit het veld of de diepste map daarboven die er is, anders de map boven het
+    laatst aangemaakte project, anders de gebruikersmap."""
+    raw = (text or "").strip().strip('"').strip()
+    try:
+        path = Path(raw) if raw and not raw.startswith(("\\\\", "//")) else None
+        if path and path.is_absolute():
+            for folder in (path, *path.parents):
+                if folder.is_dir():
+                    return str(folder)
+        files = sorted(projects_new.profiles_dir().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+        roots = dict(projects_new.other_roots())
+        for file in files:
+            parent = roots[file.stem].parent if file.stem in roots else None
+            if parent and parent.is_dir() and not projects_new._inside(parent, HOME.resolve()):
+                return str(parent)
+    except (OSError, ValueError):
+        pass
+    return str(Path.home())
+
+
+def pick_folder(text: str) -> dict:
+    """Laat de eigenaar op deze computer een map kiezen. Geeft {'map': pad, 'vol': aantal dingen erin} terug
+    ('map' leeg = afgebroken), of {'fout': 'bezig'} als er al een venster open staat en {'fout': 'geen'} als er op
+    deze computer geen venster te openen is. Er wordt niets geschreven; de map wordt pas bij het aanmaken
+    gecontroleerd (project.check_root)."""
+    if not PICK_LOCK.acquire(blocking=False):
+        return {"fout": "bezig"}
+    try:
+        start, title = pick_start(text), PICK_TITLE
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        tries = [([sys.executable, "-c", PICK_TK, start, title], None)]
+        if sys.platform == "win32":
+            tries.append((["powershell", "-NoProfile", "-STA", "-Command", PICK_PS],
+                          {**os.environ, "MWOPS_PICK_START": start, "MWOPS_PICK_TITLE": title}))
+        for cmd, env in tries:
+            try:
+                proc = subprocess.run(cmd, capture_output=True, timeout=PICK_WAIT_S, env=env, creationflags=flags)
+            except subprocess.TimeoutExpired:
+                return {"map": ""}
+            except OSError:
+                continue
+            if proc.returncode != 0:
+                continue
+            chosen = proc.stdout.decode("utf-8", "replace").strip()
+            if not chosen:
+                return {"map": ""}
+            folder = Path(chosen)
+            try:
+                count = sum(1 for _, _ in zip(folder.iterdir(), range(1000)))
+            except OSError:
+                count = 0
+            return {"map": str(folder), "vol": count}
+        return {"fout": "geen"}
+    finally:
+        PICK_LOCK.release()
+
+
+# Naast het veld Projectmap: de knop Bladeren vraagt de pagina om het venster van het systeem en zet de keuze in het
+# veld. Het veld blijft gewoon te typen; daar kan ook een map in die er nog niet is.
+PICK_JS = """
+(() => {
+  const knop = document.getElementById('kiesmap'), meld = document.getElementById('kiesmelding');
+  const veld = knop.form.querySelector('input[name=map]');
+  const OPEN = 'Het venster om een map te kiezen staat open op deze computer. Zie je het niet, kijk dan achter de browser of op de taakbalk.';
+  const FOUT = {bezig: 'Er staat al een venster om een map te kiezen open. Kies daar een map, of sluit het eerst.',
+                geen: 'Het venster om een map te kiezen kon niet openen. Typ het pad van de map in het veld.',
+                ver: 'Bladeren kan alleen op de computer zelf. Typ het pad van de map in het veld.'};
+  const VOL = ['Deze map is niet leeg (', ' of meer', ' dingen erin). Het project werkt in deze map zelf. Wil je een nieuwe map daarbinnen, typ er dan een naam achter; de harness maakt haar aan.'];
+  const NIEUW = 'Deze map is leeg.';
+  knop.addEventListener('click', async () => {
+    knop.disabled = true;
+    meld.textContent = OPEN;
+    try {
+      const antwoord = await fetch('/kies-map', {method: 'POST', body: new URLSearchParams({map: veld.value})});
+      const d = await antwoord.json();
+      if (d.fout) meld.textContent = FOUT[d.fout] || FOUT.geen;
+      else if (!d.map) meld.textContent = '';
+      else {
+        veld.value = d.map;
+        meld.textContent = d.vol ? VOL[0] + d.vol + (d.vol >= 1000 ? VOL[1] : '') + VOL[2] : NIEUW;
+        veld.focus();
+      }
+    } catch (fout) { meld.textContent = FOUT.geen; }
+    knop.disabled = false;
+  });
+  veld.addEventListener('input', () => { meld.textContent = ''; });
+})();
+"""
+
+
+def page_project(values: dict, error: str = "", pick: bool = True) -> str:
+    """Het formulier Project toevoegen. 'pick': met de knop Bladeren (niet voor een apparaat op het thuisnetwerk:
+    het venster zou op de computer openen, niet op dat apparaat)."""
     def val(key: str) -> str:
         return esc(values.get(key, ""))
 
@@ -2333,9 +2456,11 @@ def page_project(values: dict, error: str = "") -> str:
             "het project leest. Doorgaan?')\">"
             f'<label>Naam (kleine letters, cijfers, - en _)<input name="naam" required '
             f'pattern="[a-z0-9][a-z0-9_\\-]{{0,39}}" placeholder="mijnspel" value="{val("naam")}"></label>'
-            "<label>Projectmap: een bestaande map, of een nieuwe die de harness leeg aanmaakt (de map erboven moet "
-            f'bestaan; niet in {esc(str(HOME))})<input name="map" required placeholder="C:\\Projecten\\mijnspel" '
-            f'value="{val("map")}"></label>'
+            "<label>Projectmap: een bestaande map, of een nieuwe die de harness leeg aanmaakt, met de mappen erboven "
+            f'die er nog niet zijn (niet in {esc(str(HOME))})<span class="kies"><input name="map" required '
+            f'placeholder="C:\\Projecten\\mijnspel" value="{val("map")}">'
+            + ('<button type="button" id="kiesmap">Bladeren…</button>' if pick else "") + "</span></label>"
+            + (f'<small id="kiesmelding" aria-live="polite"></small><script>{PICK_JS}</script>' if pick else "") +
             "<label>Wat is het project en wat wil je ermee (voor het onderzoek de beginvraag)"
             f'<textarea name="tekst" rows="8">{val("tekst")}</textarea></label>'
             + docs_input("Documenten voor het onderzoek (mag leeg)")
@@ -3762,6 +3887,7 @@ def pair(address: str, headers) -> tuple[bool, str]:
 
 class Handler(BaseHTTPRequestHandler):
     fresh_key = ""                   # de sleutel voor een apparaat dat in dit verzoek gekoppeld is
+    remote = False                   # komt dit verzoek van een apparaat op het thuisnetwerk?
 
     def log_message(self, *args) -> None:
         pass
@@ -3830,6 +3956,14 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             form = parse_multipart(kind, raw) if files else \
                 {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
+        self.remote = remote
+        if post and url.path == "/kies-map":
+            # Buiten LOCK: het venster blijft open zolang de eigenaar kiest, en de pagina moet intussen blijven
+            # antwoorden. Alleen op de computer zelf: het venster opent hier, niet op een gekoppeld apparaat.
+            try:
+                return self.json({"fout": "ver"} if remote else pick_folder(form.get("map", "")))
+            except ConnectionError:
+                return None
         try:
             with LOCK:
                 self.route(unquote(url.path), query, form, post)
@@ -3913,13 +4047,13 @@ class Handler(BaseHTTPRequestHandler):
         if post and path == "/project":
             error, where = do_project(form)
             if error and not where:
-                return self.page("Project toevoegen", page_project(form, error), 400)
+                return self.page("Project toevoegen", page_project(form, error, not self.remote), 400)
             if error:
                 return self.page("Project aangemaakt", f'<p class="bad">{esc(error)}</p>'
                                  f'<p><a href="{esc(where)}">Naar het onderzoek van dit project</a></p>')
             return self.page("Aangemaakt", "", 303, location=where)
         if not post and path == "/project":
-            return self.page("Project toevoegen", page_project({}))
+            return self.page("Project toevoegen", page_project({}, pick=not self.remote))
         if post and path == "/opzet":
             error, where = do_setup(form)
             if error:

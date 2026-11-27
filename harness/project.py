@@ -1,4 +1,4 @@
-"""Een nieuw project aanmaken: het profiel in projects/ en, als dat gevraagd wordt, één lege projectmap.
+"""Een nieuw project aanmaken: het profiel in projects/ en, als dat gevraagd wordt, een lege projectmap.
 
   python harness/harness.py project NAAM --root MAP "Wat het project is" [--doc PAD] [--research [--depth beknopt]]
 
@@ -9,9 +9,9 @@ gelden de standaardwaarden uit common.py. Een bestaand profiel wordt nooit overs
 Met onderzoek begint daarna het gesprek over de tags van research.py, met de beschrijving als verzoek: alles wat
 daarop volgt (vragen, tags, onderzoek, fundament) is dat bestaande gesprek.
 
-Deze module schrijft alleen projects/<naam>.json en maakt hooguit de ene projectmap aan die de eigenaar noemt (en
-alleen de laatste map van dat pad). De pagina mag op het thuisnetwerk bediend worden (--lan control); daarom
-worden naam en map hier streng gecontroleerd, vóórdat er iets geschreven wordt.
+Deze module schrijft alleen projects/<naam>.json en maakt hooguit de projectmap aan die de eigenaar noemt, met de
+mappen erboven die er nog niet zijn (alle leeg). De pagina mag op het thuisnetwerk bediend worden (--lan control);
+daarom worden naam en map hier streng gecontroleerd, vóórdat er iets geschreven wordt.
 """
 from __future__ import annotations
 
@@ -95,10 +95,11 @@ def check_root(text: str) -> tuple[Path | None, bool, str]:
     """Controleert de projectmap die de eigenaar typte. Geeft (map, nieuw, foutmelding) terug; 'nieuw' = de map
     bestaat nog niet en de harness maakt haar aan. Er wordt hier niets geschreven.
 
-    Toegestaan: een bestaande map, of een nieuwe map waarvan de map erboven al bestaat (alleen die laatste map
-    wordt aangemaakt). Geweigerd: een pad dat niet volledig is, een netwerkpad, een schijf zelf, de map van de
-    harness en alles daarbinnen of daarboven, de eigen gebruikersmap, de mappen van Windows en van programma's, en
-    een map die samenvalt met (of binnen of boven) de map van een ander project.
+    Toegestaan: een bestaande map, of een nieuwe map; de mappen erboven die er nog niet zijn maakt create() mee
+    aan. Geweigerd: een pad dat niet volledig is, een netwerkpad, een schijf zelf of een schijf die er niet is, de
+    map van de harness en alles daarbinnen of daarboven, de eigen gebruikersmap, de mappen van Windows en van
+    programma's, en een map die samenvalt met (of binnen of boven) de map van een ander project. De controles
+    gelden voor de projectmap zelf; de mappen erboven die nieuw zijn liggen op het pad daarnaartoe en zijn leeg.
     """
     raw = (text or "").strip().strip('"').strip()
     if not raw:
@@ -120,11 +121,14 @@ def check_root(text: str) -> tuple[Path | None, bool, str]:
                 return None, False, f"{path} is een bestand, geen map."
             root, new = path.resolve(strict=True), False
         else:
-            parent = path.parent
-            if not parent.is_dir():
-                return None, False, (f"De map {parent} bestaat niet. De harness maakt alleen de laatste map aan; "
-                                     "maak de mappen erboven eerst zelf, of kies een andere plek.")
-            root, new = parent.resolve(strict=True) / path.name, True
+            base = path.parent                             # de diepste map op dit pad die er al is
+            while not base.exists():
+                if base.parent == base:
+                    return None, False, f"De schijf {base} bestaat niet."
+                base = base.parent
+            if not base.is_dir():
+                return None, False, f"{base} is een bestand, geen map."
+            root, new = base.resolve(strict=True) / path.relative_to(base), True
     except OSError as exc:
         return None, False, f"Deze map is niet te lezen: {exc}"
     if root.parent == root:
@@ -161,8 +165,9 @@ def profile_text(data: dict) -> str:
 
 
 def create(name: str, root_text: str, description: str = "", dry: bool = False) -> tuple[dict, str]:
-    """Maakt het project: eerst alles controleren, dan de map (als die nieuw is), dan het profiel. Lukt het profiel
-    niet, dan verdwijnt de map weer die hier net is aangemaakt. Geeft (wat er gemaakt is, foutmelding) terug."""
+    """Maakt het project: eerst alles controleren, dan de map (als die nieuw is, met de mappen erboven die er nog
+    niet zijn), dan het profiel. Lukt een map of het profiel niet, dan verdwijnen de mappen weer die hier net zijn
+    aangemaakt. Geeft (wat er gemaakt is, foutmelding) terug; 'made' daarin: de mappen die nieuw zijn."""
     name = (name or "").strip()
     error = check_name(name)
     if error:
@@ -171,25 +176,27 @@ def create(name: str, root_text: str, description: str = "", dry: bool = False) 
     if error:
         return {}, error
     data = profile_data(root, description)
-    info = {"name": name, "root": root, "new": new, "profile": profile_path(name), "data": data}
+    # Van boven naar beneden: de mappen op het pad die er nog niet zijn, met de projectmap als laatste.
+    missing = [p for p in (*reversed(root.parents), root) if not p.exists()] if new else []
+    info = {"name": name, "root": root, "new": new, "profile": profile_path(name), "data": data, "made": missing}
     if dry:
         return info, ""
-    made = False
+    made = []
     try:
-        if new:
-            root.mkdir()                                   # alleen de laatste map, en nooit over een bestaande heen
-            made = True
+        for folder in missing:
+            folder.mkdir()                                 # nooit over een bestaande map of een bestand heen
+            made.append(folder)
         # Een verse installatie heeft nog geen map projects/: die ontstaat bij het eerste project.
         profile_path(name).parent.mkdir(exist_ok=True)
         # "x": het profiel wordt nooit overschreven, ook niet als het tussen controle en schrijven ontstond.
         with profile_path(name).open("x", encoding="utf-8", newline="\n") as handle:
             handle.write(profile_text(data))
     except OSError as exc:
-        if made:
+        for folder in reversed(made):                      # alleen wat hier is aangemaakt, en alleen als het leeg is
             try:
-                root.rmdir()
+                folder.rmdir()
             except OSError:
-                pass
+                break
         if isinstance(exc, FileExistsError):
             return {}, (f"{exc.filename} bestaat al; er is niets overschreven." if exc.filename else
                         "Het profiel of de map bestaat al; er is niets overschreven.")

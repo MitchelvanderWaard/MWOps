@@ -1680,8 +1680,23 @@ WORDS = (
     ("x", "Dit maakt het project en start een sessie die het project leest. Doorgaan?",
      "This creates the project and starts a session that reads it. Go on?"),
     ("t", "Naam (kleine letters, cijfers, - en _)", "Name (lower case, digits, - and _)"),
-    ("t", "Projectmap: een bestaande map", "Project folder: an existing folder, or a new one that the harness creates "
-     "empty (the folder above it must exist)"),
+    ("t", "Projectmap: een bestaande map", "Project folder: pick one with Browse, or type a path. A folder that does "
+     "not exist yet is created empty, with any missing folders above it"),
+    ("x", ">Bladeren…</button>", ">Browse…</button>"),
+    ("x", "Het venster om een map te kiezen staat open op deze computer. Zie je het niet, kijk dan achter de browser "
+     "of op de taakbalk.", "The folder window is open on this computer. If you do not see it, look behind the browser "
+     "or on the taskbar."),
+    ("x", "Er staat al een venster om een map te kiezen open. Kies daar een map, of sluit het eerst.",
+     "A folder window is already open. Pick a folder there, or close it first."),
+    ("x", "Het venster om een map te kiezen kon niet openen. Typ het pad van de map in het veld.",
+     "The folder window could not open. Type the path of the folder in the field."),
+    ("x", "Bladeren kan alleen op de computer zelf. Typ het pad van de map in het veld.",
+     "Browse only works on the computer itself. Type the path of the folder in the field."),
+    ("x", "'Deze map is niet leeg (', ' of meer', ' dingen erin). Het project werkt in deze map zelf. Wil je een "
+     "nieuwe map daarbinnen, typ er dan een naam achter; de harness maakt haar aan.'",
+     "'This folder is not empty (', ' or more', ' items in it). The project works in this folder itself. For a new "
+     "folder inside it, add \\\\ and a name to the path; the harness creates it.'"),
+    ("x", "'Deze map is leeg.'", "'This folder is empty.'"),
     ("r", r">Diep onderzoek: begin meteen.*?akkoord\.</label>", ">Deep research: start the conversation about the tags "
      "right away. A briefing with questions and a proposal comes first; the research starts only after your OK.</label>"),
     ("r", r">Opzet: laat daarna CLAUDE\.md.*?goedkeurt\.</label>", ">Setup: then have CLAUDE.md, the gate, the rest of "
@@ -1960,8 +1975,7 @@ ERRORS = (
     (r"Een pad met \. of \.\. kan niet; geef het pad zelf\.", "A path with . or .. is not possible; give the path itself."),
     (r"(&#x27;|')([^<>]*?)(&#x27;|') kan geen naam van een map zijn\.", r"\1\2\3 cannot be the name of a folder."),
     (r"([^<>]*?) is een bestand, geen map\.", r"\1 is a file, not a folder."),
-    (r"De map ([^<>]*?) bestaat niet\. De harness maakt alleen de laatste map aan;[^<]*",
-     r"The folder \1 does not exist. The harness only creates the last folder; create the folders above it yourself."),
+    (r"De schijf ([^<>]*?) bestaat niet\.", r"The drive \1 does not exist."),
     (r"Deze map is niet te lezen: ", "This folder cannot be read: "),
     (r"Een hele schijf kan geen projectmap zijn; kies een map daarin\.", "A whole drive cannot be a project folder; pick a folder in it."),
     (r"De projectmap mag niet in de map van de harness liggen \(([^)]*)\)\.[^<]*",
@@ -2316,4 +2330,5 @@ def serve(port: int, costs, lan: str = "") -> int:
     # ui.serve zoekt de afhandeling en de draad van doorwerken op bij het starten; hier krijgen ze de nieuwe.
     ui.Handler = Handler
     ui.keep_working = keep_working
+    ui.PICK_TITLE = "Choose the project folder"
     return ui.serve(port, costs, lan)
