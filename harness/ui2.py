@@ -2116,7 +2116,9 @@ def shell(ctx: dict, title: str, main: str, refresh: bool = False, side: str = "
     count = len(needs(views, procs))
     badge = f'<span class="cnt">{count}</span>' if count else ""
     names = ui.projects()
-    options = "".join(f'<option{" selected" if n == project else ""}>{esc(n)}</option>' for n in names) \
+    # Zonder project is er een eerste regel nodig: een lijst met één keuze meldt het kiezen daarvan niet.
+    options = ("".join(f'<option{" selected" if n == project else ""}>{esc(n)}</option>' for n in names)
+               or '<option value="" selected disabled>No project yet</option>') \
         + '<option value="+">+ Add a project</option>'
     q = quote(project)
 

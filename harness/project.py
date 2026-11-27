@@ -179,6 +179,8 @@ def create(name: str, root_text: str, description: str = "", dry: bool = False) 
         if new:
             root.mkdir()                                   # alleen de laatste map, en nooit over een bestaande heen
             made = True
+        # Een verse installatie heeft nog geen map projects/: die ontstaat bij het eerste project.
+        profile_path(name).parent.mkdir(exist_ok=True)
         # "x": het profiel wordt nooit overschreven, ook niet als het tussen controle en schrijven ontstond.
         with profile_path(name).open("x", encoding="utf-8", newline="\n") as handle:
             handle.write(profile_text(data))
