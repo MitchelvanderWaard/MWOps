@@ -177,6 +177,20 @@ def blocker(profile: dict) -> str:
     return ""
 
 
+def research_talk(profile: dict) -> str:
+    """Het gesprek van de verkenning voor de opdracht van de opzet: wat de eigenaar daar al besliste, hoort de
+    opzet niet opnieuw te vragen ('' = er was geen verkenning)."""
+    import research                                   # hier pas: research importeert dit bestand ook
+    text = research.conversation_for_setup(profile["name"])
+    if not text:
+        return ""
+    return (f"<research_conversation>\n{text}\n</research_conversation>\n"
+            "Before the research, the owner talked with a session about this project; above is what that session "
+            "understood at the end and the owner's answers to its questions. Take the owner's answers as decisions "
+            "already made: build on them and do not ask them again. Ask about one only where the research or the "
+            "project folder contradicts it, and say what contradicts it.")
+
+
 def research_busy(project: str) -> str:
     """Of het onderzoek van dit project nog niet af is; de opzet leest wat er dan al is."""
     import research                                   # hier pas: research importeert dit bestand ook
@@ -308,6 +322,7 @@ def start_prompt(profile: dict, request: str, files: list[Path], found: dict | N
         "files.",
         f"<project_description>\n{description}\n</project_description>" if description else "",
         f"<owner_request>\n{request.strip()}\n</owner_request>" if request.strip() else "",
+        research_talk(profile),
         knowledge.plan_rule(profile),
         planner.docs_rule(own_docs(files)),
         issues_rule(files),
@@ -397,6 +412,7 @@ def existing_prompt(profile: dict, request: str, files: list[Path], found: dict)
         "files.",
         f"<project_description>\n{description}\n</project_description>" if description else "",
         f"<owner_request>\n{request.strip()}\n</owner_request>" if request.strip() else "",
+        research_talk(profile),
         f"<project_folder>\nWhat the harness found in the project folder ({root.as_posix()}) just now:\n"
         f"{survey.facts(found)}\n</project_folder>",
         knowledge.plan_rule(profile),
@@ -880,6 +896,7 @@ def converse(profile: dict, request: str | None = None, answers: str | None = No
     found = current(name)
     where = situation(found[1]) if found else ""
     plan = profile["planner"]
+    talk_sent = False                                  # het gesprek van de verkenning ging nu alsnog mee
     if answers is None:
         if where == "vraag":
             print("Er is al een voorstel dat op jou wacht. Reageer daarop (--answer), keur het goed (--accept) of "
@@ -922,6 +939,7 @@ def converse(profile: dict, request: str | None = None, answers: str | None = No
             state["fase"] = target["nr"]
         else:
             state["bestaand"] = folder["existing"]           # de map had al werk: het voorstel begint bij wat er is
+            state["onderzoeksgesprek"] = True               # de opdracht gaf het gesprek van de verkenning mee
         if note:
             state["issues"] = note
             print(note)
@@ -966,6 +984,16 @@ def converse(profile: dict, request: str | None = None, answers: str | None = No
             answers.strip(), ("Nieuwe documenten:\n" + planner.doc_lines(new_files)) if new_files else "",
             "De uitslag van de proef van de poort ging mee naar de sessie." if report else ""])))
         prompt = reply_prompt(answers, new_files, report)
+        if (state.get("soort") or SETUP) == SETUP and not state.get("onderzoeksgesprek"):
+            # Een opzet die begon voordat de opdracht het gesprek van de verkenning meegaf (een onderzoek dat al
+            # liep met de oude harness): één keer alsnog, bij de volgende reactie.
+            talk = research_talk(profile)
+            if talk:
+                prompt = ("The harness now also gives you the conversation from before the research; update your "
+                          "proposal where it changes something.\n\n" + talk + "\n\n" + prompt)
+                talk_sent = True
+            if not dry:
+                state["onderzoeksgesprek"] = True
         if report and not dry:
             state["poortproef"]["gemeld"] = True
         state.update(status="bezig", pid=os.getpid())
@@ -1004,6 +1032,8 @@ def converse(profile: dict, request: str | None = None, answers: str | None = No
                   " ".join(str(answer.get("summary") or res.get("result") or res.get("subtype") or
                                ("geen epics voorgesteld" if kind == PHASE else
                                 "geen bruikbaar voorstel (geen CLAUDE.md, poort of epics)")).split())[:300])
+        if talk_sent:                                  # mislukt: de volgende reactie geeft het gesprek opnieuw mee
+            state.pop("onderzoeksgesprek", None)
         if state["asks"] > 0:
             state.update(status="vraag")
             save_state(outdir, state)

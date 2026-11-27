@@ -551,6 +551,42 @@ def briefing_text(briefing: dict, questions: list[str], tags: list[dict]) -> str
     return "\n\n".join(f"**{title}**\n{body}" for title, body in parts if body)
 
 
+def conversation_for_setup(project: str, limit: int = 12000) -> str:
+    """Wat de eigenaar in de verkenning van het laatste onderzoek vastlegde, voor de opzet: wat de sessie aan het
+    eind begreep en per ronde de vragen met het antwoord van de eigenaar (uit qa.md). Te lang, dan vallen de
+    oudste rondes weg. '' als er geen verkenning was."""
+    found = current(project)
+    if not found:
+        return ""
+    outdir, state = found
+    understood = str((state.get("briefing") or {}).get("begrip") or "").strip()
+    try:
+        log = (outdir / "qa.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        log = ""
+    rounds: dict[int, dict] = {}
+    for found_round in re.finditer(r"^## (Verkenning|Antwoord), ronde (\d+) \(\d{8}-\d{6}\)\n(.*?)(?=^## |\Z)", log,
+                                   re.M | re.S):
+        kind, number, body = found_round.group(1), int(found_round.group(2)), found_round.group(3).strip()
+        slot = rounds.setdefault(number, {})
+        if kind == "Verkenning":
+            asked = re.search(r"\*\*Vragen\*\*\n(.*?)(?=\n\n\*\*|\Z)", body, re.S)
+            slot["questions"] = asked.group(1).strip() if asked else ""
+        else:
+            slot["answer"] = body.replace("Nieuwe documenten:", "New documents from the owner:")
+    answered = [(n, r) for n, r in sorted(rounds.items()) if r.get("answer")]
+    head = ("What the session understood at the end of the conversation:\n" + understood) if understood else ""
+    blocks = [f"Round {n}. Its questions:\n{r.get('questions') or '(none)'}\nThe owner's answer:\n{r['answer']}"
+              for n, r in answered]
+    dropped = 0
+    while blocks and len(head) + sum(len(b) for b in blocks) > limit:
+        blocks.pop(0)
+        dropped += 1
+    if dropped:
+        blocks.insert(0, f"({dropped} earlier round{'s' if dropped > 1 else ''} left out for length.)")
+    return "\n\n".join(filter(None, [head, *blocks]))
+
+
 def sessions_for(count: int, depth: str) -> int:
     """Hoeveel sessies het onderzoek van zoveel tags hoogstens start: per tag het onderzoek (en bij 'diep' de
     controle), plus één voor het fundament."""
