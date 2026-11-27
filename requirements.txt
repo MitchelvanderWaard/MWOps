@@ -1,0 +1,3 @@
+# Python packages MWops needs beyond the standard library: one per line, pip syntax.
+# There are none at the moment. When a line is added here, the launcher creates a Python
+# environment in .venv and installs the packages at the next start.

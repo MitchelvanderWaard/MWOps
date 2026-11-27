@@ -1,0 +1,16 @@
+# MWops ships only the harness. Everything else in this folder is the user's own data
+# (projects, tickets, runs, evals, research) and must never be committed or touched by an update.
+# So: ignore everything at the top level, then name what belongs to the product.
+/*
+!/.gitignore
+!/README.md
+!/install.ps1
+!/requirements.txt
+!/harness/
+!/launcher/
+!/tickets/
+/tickets/*
+!/tickets/TEMPLATE.md
+
+__pycache__/
+*.pyc
