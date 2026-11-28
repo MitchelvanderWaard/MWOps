@@ -109,8 +109,9 @@ if os.path.basename(shell) in ("zsh", "bash") and shutil.which(shell):
         kind = ""
     if kind in ("alias", "function"):
         print(f"   >> In your shell ({os.path.basename(shell)}), claude is a shell {kind}, not this program directly.")
-        print("      What it adds (a key, an address, settings) is there when you type claude, but NOT when MWops")
-        print("      starts Claude Code. Compare:  command claude -p hi")
+        print("      What it adds is there when you type claude, not for a program by itself. MWops takes over the")
+        print("      variables of Claude Code that it sets, each time MWops starts (its window names them). To see")
+        print("      what the program does without it:  command claude -p hi")
     elif kind:
         print(f"   in your shell ({os.path.basename(shell)}), claude is: a {kind}")
 

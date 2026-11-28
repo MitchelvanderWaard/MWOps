@@ -76,16 +76,21 @@ except Exception:
     }
 
     import_shell_environment() {
-        # An API key for Claude Code is usually set in the settings of your own shell (~/.bashrc,
-        # ~/.zshrc). A terminal reads those; a shortcut on the desktop does not, so MWops started
-        # from a shortcut does not see the key. This asks your shell, the way a terminal starts it,
-        # for the variables of Claude Code (ANTHROPIC_... and CLAUDE_CODE_USE_...) and takes over
-        # the ones that are not set here. Values are never shown. Succeeds when it took any over;
-        # their names are in IMPORTED_NAMES.
+        # Makes Claude Code start for MWops the way it starts when you type "claude" in your own
+        # terminal. Two things from the settings of your shell (~/.zshrc, ~/.bashrc) are not there
+        # for a program by themselves:
+        #   - an alias or function named claude that adds a key, an address or settings: that
+        #     exists only inside the shell;
+        #   - with a start from a shortcut on the desktop, everything those files export.
+        # So this asks your shell, started the way a terminal starts it, what claude is and which
+        # variables of Claude Code (ANTHROPIC_..., CLAUDE_CODE_USE_..., CLAUDE_CONFIG_DIR) the
+        # program gets when you type it. What an alias or function adds is always taken over;
+        # what the shell only exports is taken over when $1 is 'all' (Claude Code is not signed
+        # in). Values are never shown. Sets IMPORTED_NAMES (the names taken over) and
+        # IMPORTED_FROM (how: "alias in zsh", for example); succeeds when it took anything over.
         IMPORTED_NAMES=''
-        # The shell you sign in with, and any other shell that has settings of its own: a key in
-        # ~/.zshrc is not seen by bash, and the other way round.
-        local shells=() shell entry name seen other
+        IMPORTED_FROM=''
+        local take_all="${1:-}" shells=() shell other entry name kind
         case "${SHELL##*/}" in bash|zsh) command -v "$SHELL" >/dev/null 2>&1 && shells+=("$SHELL") ;; esac
         for other in zsh bash; do
             case "$other" in
@@ -96,31 +101,80 @@ except Exception:
             case " ${shells[*]##*/} " in *" $other "*) ;; *) shells+=("$other") ;; esac
         done
         for shell in "${shells[@]}"; do
-            seen=0
+            kind=''
             while IFS= read -r -d '' entry; do
-                # What the shell settings print themselves comes before the mark and is skipped.
-                if [ "$seen" -eq 0 ]; then
-                    case "$entry" in *MWOPS-ENVIRONMENT) seen=1 ;; esac
-                    continue
-                fi
+                case "$entry" in
+                    K=*) kind="${entry#K=}"; continue ;;
+                    P:*) [ "$kind" = 'alias' ] || [ "$kind" = 'function' ] || continue ;;      # what claude gets
+                    S:*) [ "$take_all" = 'all' ] || continue ;;                               # what the shell exports
+                    *) continue ;;
+                esac
+                entry="${entry#?:}"
                 name="${entry%%=*}"
-                case "$name" in ANTHROPIC_*|CLAUDE_CODE_USE_*) ;; *) continue ;; esac
-                case "$name" in *[!A-Za-z0-9_]*) continue ;; esac
-                [ -z "${!name:-}" ] || continue
+                case "$name" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+                # An alias or function decides what claude gets, also over what is set here already.
+                if [ "$kind" = 'alias' ] || [ "$kind" = 'function' ]; then
+                    [ "${!name:-}" != "${entry#*=}" ] || continue
+                else
+                    [ -z "${!name:-}" ] || continue
+                fi
                 export "$name=${entry#*=}"
-                IMPORTED_NAMES="${IMPORTED_NAMES:+$IMPORTED_NAMES, }$name"
+                case ", $IMPORTED_NAMES, " in
+                    *", $name, "*) ;;
+                    *) IMPORTED_NAMES="${IMPORTED_NAMES:+$IMPORTED_NAMES, }$name" ;;
+                esac
+                if [ "$kind" = 'alias' ] || [ "$kind" = 'function' ]; then
+                    IMPORTED_FROM="the $kind claude in ${shell##*/}"
+                else
+                    IMPORTED_FROM="${IMPORTED_FROM:-the settings of ${shell##*/}}"
+                fi
             done < <("$PYTHON_PATH" -c '
-# The shell runs as a terminal would start it (-i), but in a session of its own: without that it
-# would take the terminal of this window. Ten seconds at most, then it is stopped with what it started.
-import os, signal, subprocess, sys
-shell = subprocess.Popen([sys.argv[1], "-ic", "printf \"MWOPS-ENVIRONMENT\\0\"; env -0"], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-try:
-    out, _ = shell.communicate(timeout=10)
-except subprocess.TimeoutExpired:
-    os.killpg(shell.pid, signal.SIGKILL)
-    out = b""
-sys.stdout.buffer.write(out)
+# Asks one shell: what is claude there, what does the program get when claude is typed, and what
+# does the shell export. The shell runs as a terminal would start it (-i), in a session of its own
+# so that it cannot take the terminal of this window, for ten seconds at most. In place of the
+# program a stand-in named claude is first on the PATH: it only writes down what it was given, so
+# Claude Code itself is not started. Prints K=kind, P:NAME=value and S:NAME=value, each ended by NUL.
+import os, re, signal, subprocess, sys, tempfile
+shell = sys.argv[1]
+wanted = re.compile(rb"^(ANTHROPIC_[A-Za-z0-9_]+|CLAUDE_CODE_USE_[A-Za-z0-9_]+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN)=")
+ask = "whence -w claude" if os.path.basename(shell) == "zsh" else "type -t claude"
+with tempfile.TemporaryDirectory(prefix="mwops-shell-") as folder:
+    stand_in = os.path.join(folder, "claude")
+    with open(stand_in, "w") as handle:
+        handle.write("#!/bin/sh\nprintf \"MWOPS-PROGRAM\\0\"\nenv -0\nprintf \"MWOPS-END\\0\"\n")
+    os.chmod(stand_in, 0o755)
+    script = ("printf \"MWOPS-KIND\\0\"; " + ask + "; printf \"\\0\"; "
+              "PATH=\"$MWOPS_STAND_IN:$PATH\"; claude --version </dev/null; "
+              "printf \"MWOPS-SHELL\\0\"; env -0; printf \"MWOPS-END\\0\"")
+    child = subprocess.Popen([shell, "-ic", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, start_new_session=True,
+                             env={**os.environ, "MWOPS_STAND_IN": folder})
+    try:
+        out, _ = child.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        out = b""
+parts = out.split(b"\0")
+
+def section(mark):
+    # The entries between a mark and the next MWOPS-END; what the shell settings print themselves
+    # can stand before a mark in the same entry.
+    for index, part in enumerate(parts):
+        if part.endswith(mark):
+            rest = parts[index + 1:]
+            return rest[:rest.index(b"MWOPS-END")] if b"MWOPS-END" in rest else []
+    return None
+
+kind = ""
+for index, part in enumerate(parts):
+    if part.endswith(b"MWOPS-KIND") and index + 1 < len(parts):
+        kind = parts[index + 1].decode("utf-8", "replace").strip().split(":")[-1].strip()
+        break
+program, exported = section(b"MWOPS-PROGRAM"), section(b"MWOPS-SHELL")
+result = [b"K=" + kind.encode()]
+result += [b"P:" + item for item in (program or []) if wanted.match(item)]
+result += [b"S:" + item for item in (exported or []) if wanted.match(item)]
+sys.stdout.buffer.write(b"\0".join(result) + b"\0")
 ' "$shell" 2>/dev/null </dev/null)
         done
         [ -n "$IMPORTED_NAMES" ]
@@ -142,21 +196,20 @@ sys.stdout.buffer.write(out)
         # Is Claude Code signed in? This reads what is stored on this computer; no request goes out.
         # Only a clear "no" gives a warning: an older Claude Code that cannot say, or no answer
         # within ten seconds, passes in silence.
-        local signed_in
+        local signed_in take=''
         signed_in="$(claude_signed_in)"
-        if [ "$signed_in" = 'False' ] && import_shell_environment; then
+        [ "$signed_in" != 'False' ] || take='all'
+        if import_shell_environment "$take"; then
+            echo "Claude Code starts for MWops as it does in your terminal, with $IMPORTED_NAMES from $IMPORTED_FROM."
             signed_in="$(claude_signed_in)"
-            if [ "$signed_in" != 'False' ]; then
-                echo "Claude Code signs in with what your shell settings set ($IMPORTED_NAMES)."
-            fi
         fi
         if [ "$signed_in" = 'False' ]; then
             echo "${yellow}Claude Code is not signed in. The page opens, but no session can run until it is.${plain}"
             echo "${yellow}With a Claude plan: sign in from another terminal window; MWops can stay open:${plain}"
             echo "${yellow}  claude auth login${plain}"
-            echo "${yellow}With an API key: MWops has to see ANTHROPIC_API_KEY when it starts. Start MWops from a terminal${plain}"
-            echo "${yellow}in which \"claude -p hi\" works, or put the key in ~/.bashrc (export ANTHROPIC_API_KEY=...), and${plain}"
-            echo "${yellow}start MWops again.${plain}"
+            echo "${yellow}With an API key: put it in the settings of your shell (~/.zshrc or ~/.bashrc), as${plain}"
+            echo "${yellow}  export ANTHROPIC_API_KEY=...${plain}"
+            echo "${yellow}and start MWops again. To see what MWops and Claude Code find:  bash \"$here/check.sh\"${plain}"
         fi
     fi
 

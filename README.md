@@ -163,12 +163,20 @@ terminal window or Ctrl+C stops the server. Options go after either form: `mwops
 port, `--no-update` skips the update and `--no-browser` leaves the browser closed. On a computer without a desktop the window shows the address instead
 of opening a browser.
 
-With an API key instead of a Claude plan, Claude Code reads the key from `ANTHROPIC_API_KEY`. A terminal gets
-that variable from your shell settings (`~/.bashrc` or `~/.zshrc`); a shortcut on the desktop does not read those
-files. When Claude Code is not signed in at a start, the launcher therefore asks bash and zsh, whichever of the
-two has settings in your home folder, for the variables of Claude Code (the ones that start with `ANTHROPIC_` or
-`CLAUDE_CODE_USE_`) and uses them for that start. The window shows their names, never their values. The key has
-to be exported there (`export ANTHROPIC_API_KEY=...`); without the word `export` no program sees it.
+MWops starts Claude Code as a program. Two things from the settings of your shell (`~/.zshrc`, `~/.bashrc`) are
+not there for a program by themselves, so each start asks bash and zsh, whichever of the two has settings in your
+home folder, for them:
+
+- An alias or function named `claude` that adds a key, an address or settings (for example
+  `alias claude='ANTHROPIC_API_KEY=... claude'`). It exists only inside the shell, so `claude` works when you
+  type it and fails when a program starts it. The launcher takes over the variables of Claude Code that the alias
+  or function gives the program (the ones that start with `ANTHROPIC_` or `CLAUDE_CODE_USE_`, and
+  `CLAUDE_CONFIG_DIR`).
+- With a start from a shortcut on the desktop: everything those files export, because a shortcut does not read
+  them. The launcher takes over the same variables when Claude Code is not signed in without them.
+
+The window names the variables it took over, never their values. A key that is only a variable without the word
+`export`, and is not used by an alias or function either, reaches no program: write `export ANTHROPIC_API_KEY=...`.
 
 An MWops that is already running keeps the sign-in it was started with: a new start only opens its page. After
 changing the key or signing in differently, stop MWops first (Ctrl+C in its window) and start it again.
