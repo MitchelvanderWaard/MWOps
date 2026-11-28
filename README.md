@@ -173,6 +173,15 @@ to be exported there (`export ANTHROPIC_API_KEY=...`); without the word `export`
 An MWops that is already running keeps the sign-in it was started with: a new start only opens its page. After
 changing the key or signing in differently, stop MWops first (Ctrl+C in its window) and start it again.
 
+When a session says that Claude Code is not signed in while `claude` works in your terminal, this shows what
+MWops and Claude Code see: the sign-in and its kind, the names of the Claude Code variables that are set, whether
+a running MWops was started without them, the answer to one short test question, and the sessions that ended
+with an error. It changes nothing and never shows a key:
+
+```bash
+bash ~/MWops/launcher/check.sh
+```
+
 ### Remote access on Linux
 
 The installer creates a second shortcut, *MWops (remote)*; without a shortcut, type `mwops --remote view` or
