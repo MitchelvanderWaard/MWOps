@@ -1964,7 +1964,8 @@ WORDS = (
     ("x", "'Deze map is niet leeg (', ' of meer', ' dingen erin). Het project werkt in deze map zelf. Wil je een "
      "nieuwe map daarbinnen, typ er dan een naam achter; de harness maakt haar aan.'",
      "'This folder is not empty (', ' or more', ' items in it). The project works in this folder itself. For a new "
-     "folder inside it, add \\\\ and a name to the path; the harness creates it.'"),
+     "folder inside it, add " + ("\\\\" if sys.platform == "win32" else "/") + " and a name to the path; the "
+     "harness creates it.'"),
     ("x", "'Deze map is leeg.'", "'This folder is empty.'"),
     ("r", r">Diep onderzoek: begin meteen.*?akkoord\.</label>", ">Deep research: start the conversation about the tags "
      "right away. A briefing with questions and a proposal comes first; the research starts only after your OK.</label>"),
@@ -2398,12 +2399,15 @@ ERRORS = (
     (r"Een netwerkpad kan niet; geef een map op deze computer\.", "A network path is not possible; give a folder on this computer."),
     (r"Geef het volledige pad van de map, met de schijf erbij \(bijvoorbeeld ([^)]*)\)\.",
      r"Give the full path of the folder, including the drive (for example \1)."),
+    (r"Geef het volledige pad van de map, vanaf / \(bijvoorbeeld ([^)]*)\); ~ voor je gebruikersmap mag ook\.",
+     r"Give the full path of the folder, starting with / (for example \1); ~ for your home folder works too."),
     (r"Een pad met \. of \.\. kan niet; geef het pad zelf\.", "A path with . or .. is not possible; give the path itself."),
     (r"(&#x27;|')([^<>]*?)(&#x27;|') kan geen naam van een map zijn\.", r"\1\2\3 cannot be the name of a folder."),
     (r"([^<>]*?) is een bestand, geen map\.", r"\1 is a file, not a folder."),
     (r"De schijf ([^<>]*?) bestaat niet\.", r"The drive \1 does not exist."),
     (r"Deze map is niet te lezen: ", "This folder cannot be read: "),
     (r"Een hele schijf kan geen projectmap zijn; kies een map daarin\.", "A whole drive cannot be a project folder; pick a folder in it."),
+    (r"De hoofdmap / kan geen projectmap zijn; kies een map daarin\.", "The root folder / cannot be a project folder; pick a folder in it."),
     (r"De projectmap mag niet in de map van de harness liggen \(([^)]*)\)\.[^<]*",
      r"The project folder may not be inside the folder of the harness (\1)."),
     (r"De projectmap mag de map van de harness \(([^)]*)\) niet bevatten\.",
@@ -2412,6 +2416,8 @@ ERRORS = (
      "Your user folder (or a folder above it) cannot be a project folder; pick a folder in it."),
     (r"Een map van Windows of van programma(&#x27;|')s \(([^)]*)\) kan geen projectmap zijn\.",
      r"A folder of Windows or of programs (\2) cannot be a project folder."),
+    (r"Een map van het systeem zelf \(([^)]*)\) kan geen projectmap zijn\.",
+     r"A folder of the system itself (\1) cannot be a project folder."),
     (r"Deze map valt samen met de map van het project (\S+) \(([^)]*)\), of ligt erin[^<]*",
      r"This folder is the same as, or lies inside, the folder of project \1 (\2)."),
     (r"Het profiel of de map bestaat al; er is niets overschreven\.", "The profile or the folder already exists; nothing was overwritten."),

@@ -1524,11 +1524,21 @@ def page_plan(values: dict, error: str = "") -> str:
             "<button>Begin met verkennen</button></form>")
 
 
+# Het voorbeeld in het veld voor paden van documenten, zoals dit systeem paden schrijft.
+DOC_EXAMPLE = "C:\\pad\\naar\\ontwerp.pdf" if sys.platform == "win32" else "~/documenten/ontwerp.pdf"
+
+
+def typed_path(line: str) -> str:
+    """Een pad of link zoals de eigenaar het typte, zonder aanhalingstekens; ~ is de gebruikersmap."""
+    item = line.strip().strip('"')
+    return os.path.expanduser(item) if item == "~" or item.startswith(("~/", "~\\")) else item
+
+
 def docs_input(label: str = "Documenten voor de planner (mag leeg)") -> str:
     """Velden om documenten mee te geven: bestanden uploaden, of paden en links (één per regel)."""
     return (f'<label>{esc(label)}<input type="file" name="documenten" multiple></label>'
             '<label>Paden van bestanden op deze computer, of links (één per regel, mag leeg)'
-            '<textarea name="bronnen" rows="2" placeholder="C:\\pad\\naar\\ontwerp.pdf&#10;https://..."></textarea>'
+            f'<textarea name="bronnen" rows="2" placeholder="{esc(DOC_EXAMPLE)}&#10;https://..."></textarea>'
             "</label>")
 
 
@@ -1549,7 +1559,7 @@ def collect_docs(project: str, form: dict) -> tuple[list[str], list[str], str]:
             target.write_bytes(data)
             paths.append(str(target))
     for line in form.get("bronnen", "").splitlines():
-        item = line.strip().strip('"')
+        item = typed_path(line)
         if not item:
             continue
         if re.match(r"https?://", item, re.I):
@@ -2549,7 +2559,7 @@ def page_project(values: dict, error: str = "", pick: bool = True) -> str:
             f'pattern="[a-z0-9][a-z0-9_\\-]{{0,39}}" placeholder="mijnspel" value="{val("naam")}"></label>'
             "<label>Projectmap: een bestaande map, of een nieuwe die de harness leeg aanmaakt, met de mappen erboven "
             f'die er nog niet zijn (niet in {esc(str(HOME))})<span class="kies"><input name="map" required '
-            f'placeholder="C:\\Projecten\\mijnspel" value="{val("map")}">'
+            f'placeholder="{esc(projects_new.example_root("mijnspel"))}" value="{val("map")}">'
             + ('<button type="button" id="kiesmap">Bladeren…</button>' if pick else "") + "</span></label>"
             + (f'<small id="kiesmelding" aria-live="polite"></small><script>{PICK_JS}</script>' if pick else "") +
             "<label>Wat is het project en wat wil je ermee (voor het onderzoek de beginvraag)"
@@ -2581,7 +2591,7 @@ def page_project(values: dict, error: str = "", pick: bool = True) -> str:
 def sources_error(form: dict) -> str:
     """Controleert de paden en links uit het formulier zonder iets te schrijven (collect_docs schrijft al)."""
     for line in form.get("bronnen", "").splitlines():
-        item = line.strip().strip('"')
+        item = typed_path(line)
         if not item or re.match(r"https?://", item, re.I):
             continue
         if Path(item).is_dir():
@@ -2623,7 +2633,7 @@ def do_project(form: dict) -> tuple[str, str]:
         # Zonder onderzoek nu: de documenten liggen klaar bij de bijlagen van het onderzoek, dat ze later meekrijgt.
         for filename, data in form.get("_files") or []:
             planner.store_doc(info["name"], research.IDENT, filename, data)
-        planner.add_docs(info["name"], research.IDENT, [x.strip().strip('"') for x in form.get("bronnen", "").splitlines()
+        planner.add_docs(info["name"], research.IDENT, [typed_path(x) for x in form.get("bronnen", "").splitlines()
                                                         if x.strip() and not re.match(r"\s*https?://", x, re.I)])
     if form.get("opzet"):
         # De opzet zonder onderzoek: de sessie leest de beschrijving uit het profiel en de documenten hierboven.
@@ -4427,9 +4437,11 @@ def serve(port: int, costs, lan: str = "") -> int:
               + "Het eerste apparaat dat de pagina opent wordt gekoppeld en mag "
               + ("kijken en bedienen" if lan == "control" else "alleen kijken")
               + "; daarna krijgt geen ander apparaat nog antwoord.\n"
-              "Vraagt Windows Firewall of Python mag communiceren, sta dat dan toe voor het soort netwerk (Privé of "
-              "Openbaar)\nwaar deze computer op zit. Een VPN op deze computer moet apparaten op het lokale netwerk "
-              "toelaten.", flush=True)
+              + ("Vraagt Windows Firewall of Python mag communiceren, sta dat dan toe voor het soort netwerk (Privé of "
+                 "Openbaar)\nwaar deze computer op zit. " if sys.platform == "win32" else
+                 "Staat er op deze computer een firewall aan (ufw, firewalld), dan moet die deze poort toelaten:\n"
+                 "launcher/firewall.sh regelt dat. ")
+              + "Een VPN op deze computer moet apparaten op het lokale netwerk toelaten.", flush=True)
     for other in extra:
         threading.Thread(target=other.serve_forever, name="thuisnetwerk", daemon=True).start()
     threading.Thread(target=keep_working, name="doorwerken", daemon=True).start()

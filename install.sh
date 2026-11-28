@@ -384,7 +384,7 @@ for window in state.get("windows") or []:
         [ -e "$dir/.git" ] && return 0      # an installation: it is updated
         if [ -e "$dir" ] && [ ! -d "$dir" ]; then echo "$dir is a file, not a folder."; return 0; fi
         if [ "$dir" = '/' ]; then echo 'That is the root of the file system, not a folder for MWops.'; return 0; fi
-        for root in /bin /boot /dev /etc /lib /lib32 /lib64 /proc /run /sbin /sys /usr; do
+        for root in /bin /boot /dev /etc /lib /lib32 /lib64 /proc /sbin /sys /usr; do
             case "$dir/" in
                 "$root"/*)
                     echo "$dir is inside a folder of the system itself. MWops writes your projects and tickets in its folder and needs a place it may write without administrator rights."

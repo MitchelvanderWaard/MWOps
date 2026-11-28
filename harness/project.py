@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from common import DEFAULTS, HOME, RUNS
@@ -26,6 +27,12 @@ NAME_OK = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 # Namen die Windows voor apparaten gebruikt; als map of bestand zijn ze niet te gebruiken.
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# De regels hierboven zijn die van Windows. Daarbuiten mag een map zo heten; alleen stuurtekens blijven geweigerd.
+WINDOWS = sys.platform == "win32"
+CONTROL_CHARS = re.compile(r"[\x00-\x1f]")
+# Buiten Windows: de mappen van het systeem zelf. /tmp, /var, /opt, /mnt, /media en /run (aangekoppelde schijven)
+# horen er niet bij: daar kan een project staan.
+UNIX_SYSTEM_DIRS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/sbin", "/sys", "/usr")
 
 
 def profiles_dir() -> Path:
@@ -44,7 +51,7 @@ def check_name(name: str) -> str:
     if not NAME_OK.fullmatch(name):
         return ("Een naam bestaat uit kleine letters, cijfers, - en _, begint met een letter of cijfer en is "
                 "hoogstens 40 tekens lang.")
-    if name in RESERVED:
+    if WINDOWS and name in RESERVED:
         return f"'{name}' kan niet: Windows gebruikt die naam zelf."
     taken = {p.stem.lower() for p in profiles_dir().glob("*.json")}
     if name in taken:
@@ -81,6 +88,12 @@ def other_roots() -> list[tuple[str, Path]]:
 
 def system_dirs() -> list[Path]:
     dirs = []
+    if not WINDOWS:
+        for value in UNIX_SYSTEM_DIRS:
+            for folder in (Path(value), Path(value).resolve()):    # /bin is vaak een koppeling naar /usr/bin
+                if folder not in dirs:
+                    dirs.append(folder)
+        return dirs
     for key in ("SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"):
         value = os.environ.get(key)
         if value:
@@ -89,6 +102,11 @@ def system_dirs() -> list[Path]:
             except OSError:
                 pass
     return dirs
+
+
+def example_root(name: str) -> str:
+    """Een voorbeeld van een projectmap zoals dit systeem paden schrijft, voor een melding of een invulveld."""
+    return f"C:\\Projecten\\{name}" if WINDOWS else f"{Path.home().as_posix()}/projecten/{name}"
 
 
 def check_root(text: str) -> tuple[Path | None, bool, str]:
@@ -106,14 +124,23 @@ def check_root(text: str) -> tuple[Path | None, bool, str]:
         return None, False, "Geef de projectmap."
     if raw.startswith(("\\\\", "//")):
         return None, False, "Een netwerkpad kan niet; geef een map op deze computer."
+    if not WINDOWS and (raw == "~" or raw.startswith("~/")):
+        raw = str(Path.home()) + raw[1:]                   # ~ is de gebruikersmap, zoals in een terminal
     path = Path(raw)
     if not path.is_absolute():
-        return None, False, "Geef het volledige pad van de map, met de schijf erbij (bijvoorbeeld C:\\Projecten\\spel)."
+        if WINDOWS:
+            return None, False, "Geef het volledige pad van de map, met de schijf erbij (bijvoorbeeld C:\\Projecten\\spel)."
+        return None, False, (f"Geef het volledige pad van de map, vanaf / (bijvoorbeeld {example_root('spel')}); "
+                             "~ voor je gebruikersmap mag ook.")
     parts = path.parts[1:]
     if any(p in ("..", ".") for p in parts):
         return None, False, "Een pad met . of .. kan niet; geef het pad zelf."
     for part in parts:
-        if BAD_CHARS.search(part) or part != part.rstrip(" .") or part.split(".")[0].lower() in RESERVED:
+        if WINDOWS:
+            bad = BAD_CHARS.search(part) or part != part.rstrip(" .") or part.split(".")[0].lower() in RESERVED
+        else:
+            bad = CONTROL_CHARS.search(part)
+        if bad:
             return None, False, f"'{part}' kan geen naam van een map zijn."
     try:
         if path.exists():
@@ -132,7 +159,9 @@ def check_root(text: str) -> tuple[Path | None, bool, str]:
     except OSError as exc:
         return None, False, f"Deze map is niet te lezen: {exc}"
     if root.parent == root:
-        return None, False, "Een hele schijf kan geen projectmap zijn; kies een map daarin."
+        if WINDOWS:
+            return None, False, "Een hele schijf kan geen projectmap zijn; kies een map daarin."
+        return None, False, "De hoofdmap / kan geen projectmap zijn; kies een map daarin."
     home = HOME.resolve()
     if _inside(root, home):
         return None, False, (f"De projectmap mag niet in de map van de harness liggen ({home}). Daar staan de "
@@ -144,7 +173,9 @@ def check_root(text: str) -> tuple[Path | None, bool, str]:
         return None, False, "Je gebruikersmap (of een map daarboven) kan geen projectmap zijn; kies een map daarin."
     for system in system_dirs():
         if _inside(root, system):
-            return None, False, f"Een map van Windows of van programma's ({system}) kan geen projectmap zijn."
+            if WINDOWS:
+                return None, False, f"Een map van Windows of van programma's ({system}) kan geen projectmap zijn."
+            return None, False, f"Een map van het systeem zelf ({system}) kan geen projectmap zijn."
     for name, other in other_roots():
         if _inside(root, other) or _inside(other, root):
             return None, False, (f"Deze map valt samen met de map van het project {name} ({other}), of ligt erin "
