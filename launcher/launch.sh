@@ -83,22 +83,33 @@ except Exception:
         # the ones that are not set here. Values are never shown. Succeeds when it took any over;
         # their names are in IMPORTED_NAMES.
         IMPORTED_NAMES=''
-        local shell="${SHELL:-/bin/bash}" entry name seen=0
-        case "${shell##*/}" in bash|zsh) ;; *) return 1 ;; esac
-        command -v "$shell" >/dev/null 2>&1 || return 1
-        while IFS= read -r -d '' entry; do
-            # What the shell settings print themselves comes before the mark and is skipped.
-            if [ "$seen" -eq 0 ]; then
-                case "$entry" in *MWOPS-ENVIRONMENT) seen=1 ;; esac
-                continue
-            fi
-            name="${entry%%=*}"
-            case "$name" in ANTHROPIC_*|CLAUDE_CODE_USE_*) ;; *) continue ;; esac
-            case "$name" in *[!A-Za-z0-9_]*) continue ;; esac
-            [ -z "${!name:-}" ] || continue
-            export "$name=${entry#*=}"
-            IMPORTED_NAMES="${IMPORTED_NAMES:+$IMPORTED_NAMES, }$name"
-        done < <("$PYTHON_PATH" -c '
+        # The shell you sign in with, and any other shell that has settings of its own: a key in
+        # ~/.zshrc is not seen by bash, and the other way round.
+        local shells=() shell entry name seen other
+        case "${SHELL##*/}" in bash|zsh) command -v "$SHELL" >/dev/null 2>&1 && shells+=("$SHELL") ;; esac
+        for other in zsh bash; do
+            case "$other" in
+                zsh) [ -f "${ZDOTDIR:-$HOME}/.zshrc" ] || continue ;;
+                bash) [ -f "$HOME/.bashrc" ] || continue ;;
+            esac
+            command -v "$other" >/dev/null 2>&1 || continue
+            case " ${shells[*]##*/} " in *" $other "*) ;; *) shells+=("$other") ;; esac
+        done
+        for shell in "${shells[@]}"; do
+            seen=0
+            while IFS= read -r -d '' entry; do
+                # What the shell settings print themselves comes before the mark and is skipped.
+                if [ "$seen" -eq 0 ]; then
+                    case "$entry" in *MWOPS-ENVIRONMENT) seen=1 ;; esac
+                    continue
+                fi
+                name="${entry%%=*}"
+                case "$name" in ANTHROPIC_*|CLAUDE_CODE_USE_*) ;; *) continue ;; esac
+                case "$name" in *[!A-Za-z0-9_]*) continue ;; esac
+                [ -z "${!name:-}" ] || continue
+                export "$name=${entry#*=}"
+                IMPORTED_NAMES="${IMPORTED_NAMES:+$IMPORTED_NAMES, }$name"
+            done < <("$PYTHON_PATH" -c '
 # The shell runs as a terminal would start it (-i), but in a session of its own: without that it
 # would take the terminal of this window. Ten seconds at most, then it is stopped with what it started.
 import os, signal, subprocess, sys
@@ -111,6 +122,7 @@ except subprocess.TimeoutExpired:
     out = b""
 sys.stdout.buffer.write(out)
 ' "$shell" 2>/dev/null </dev/null)
+        done
         [ -n "$IMPORTED_NAMES" ]
     }
 

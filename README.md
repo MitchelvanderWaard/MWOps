@@ -165,10 +165,13 @@ of opening a browser.
 
 With an API key instead of a Claude plan, Claude Code reads the key from `ANTHROPIC_API_KEY`. A terminal gets
 that variable from your shell settings (`~/.bashrc` or `~/.zshrc`); a shortcut on the desktop does not read those
-files. When Claude Code is not signed in at a start, the launcher therefore asks your shell for the variables of
-Claude Code (the ones that start with `ANTHROPIC_` or `CLAUDE_CODE_USE_`) and uses them for that start. The
-window shows their names, never their values. If it still says that Claude Code is not signed in, start MWops
-from a terminal in which `claude -p hi` works.
+files. When Claude Code is not signed in at a start, the launcher therefore asks bash and zsh, whichever of the
+two has settings in your home folder, for the variables of Claude Code (the ones that start with `ANTHROPIC_` or
+`CLAUDE_CODE_USE_`) and uses them for that start. The window shows their names, never their values. The key has
+to be exported there (`export ANTHROPIC_API_KEY=...`); without the word `export` no program sees it.
+
+An MWops that is already running keeps the sign-in it was started with: a new start only opens its page. After
+changing the key or signing in differently, stop MWops first (Ctrl+C in its window) and start it again.
 
 ### Remote access on Linux
 

@@ -119,6 +119,8 @@ sys.stdout.write(opener.open(sys.argv[1], timeout=5).read().decode("utf-8", "rep
     if test_port; then
         if test_mwops_page; then
             echo "MWops is already running. Opening $url"
+            echo 'It keeps the sign-in and the settings it was started with. To start it anew, stop it first:'
+            echo 'Ctrl+C in its window, or close that window.'
             [ "$no_browser" -eq 1 ] || open_page
             if [ "$remote" != 'off' ]; then
                 listens_beyond_this_computer
