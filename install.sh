@@ -14,7 +14,8 @@
 #      password). When the distribution has no Python that is new enough, it offers to install
 #      one in your user folder with uv.
 #   2. Clones MWops into a folder of your choice (default: MWops in your home folder).
-#   3. Creates a shortcut on the Desktop and one in the application menu, each only if you say yes.
+#   3. Creates the command "mwops", so that typing mwops in a terminal starts MWops, and a shortcut
+#      on the Desktop and one in the application menu, each only if you say yes.
 #   4. Sets up remote access if you say yes: a second shortcut, "MWops (remote)", and rules in the
 #      firewall when ufw or firewalld is active (sudo asks for your password for that).
 #   5. Tests Claude Code: is it signed in (it offers to sign in when not), and does it answer one
@@ -26,6 +27,7 @@
 # two also as environment variables:
 #   --repo-url URL / MWOPS_REPO     where to clone from
 #   --install-dir DIR / MWOPS_DIR   where to install
+#   --no-command                    do not create the command "mwops"
 #   --shortcuts ask|both|desktop|menu|none
 #   --remote ask|no|view|control    remote access: only watch (view) or also use the buttons (control)
 #   --no-firewall                   set up remote access without changing the firewall
@@ -41,6 +43,8 @@ main() {
     local default_repo_url='https://github.com/MitchelvanderWaard/MWOps.git'
     local repo_url="${MWOPS_REPO:-}" install_dir="${MWOPS_DIR:-}" shortcuts='ask' remote='ask'
     local desktop_dir='' menu_dir='' no_firewall=0 no_claude_test=0 no_prompt=0 no_start=0
+    local command_dir='' no_command=0
+    local path_at_start="$PATH"      # the PATH of this terminal, before this installer adds to it
 
     local red='' yellow='' green='' cyan='' plain=''
     if [ -t 1 ]; then
@@ -74,12 +78,15 @@ main() {
             --desktop-dir=*) desktop_dir="${1#*=}" ;;
             --menu-dir) menu_dir="${2:-}"; shift ;;
             --menu-dir=*) menu_dir="${1#*=}" ;;
+            --command-dir) command_dir="${2:-}"; shift ;;
+            --command-dir=*) command_dir="${1#*=}" ;;
+            --no-command) no_command=1 ;;
             --no-firewall) no_firewall=1 ;;
             --no-claude-test) no_claude_test=1 ;;
             --no-prompt) no_prompt=1 ;;
             --no-start) no_start=1 ;;
             -h|--help)
-                echo 'install.sh [--repo-url URL] [--install-dir DIR] [--shortcuts ask|both|desktop|menu|none]'
+                echo 'install.sh [--repo-url URL] [--install-dir DIR] [--no-command] [--shortcuts ask|both|desktop|menu|none]'
                 echo '           [--remote ask|no|view|control] [--no-firewall] [--no-claude-test] [--no-prompt] [--no-start]'
                 return 0 ;;
             *) die "Unknown option: $1" ;;
@@ -452,6 +459,67 @@ for window in state.get("windows") or []:
         fi
     }
 
+    # --- The command -------------------------------------------------------------------------------
+    make_command() {
+        # The command "mwops": a small script in ~/.local/bin that starts the launcher and passes
+        # on what is typed after it (mwops --port 8770). Fails when it could not be written.
+        local file="$command_dir/mwops" mark='# The MWops command.'
+        if [ -e "$file" ] && ! grep -q -F -- "$mark" "$file" 2>/dev/null; then
+            warn "$file exists and is not the MWops command, so it was left as it is."
+            return 1
+        fi
+        if ! {
+            mkdir -p "$command_dir" && {
+                echo '#!/usr/bin/env bash'
+                echo "$mark Written by the MWops installer; running the installer again writes it anew."
+                printf 'exec bash %q "$@"\n' "$start_script"
+            } > "$file" && chmod +x "$file"
+        } 2>/dev/null; then
+            warn "The command could not be written in $command_dir."
+            return 1
+        fi
+        echo "Created $file"
+    }
+
+    explain_command() {
+        # A command is found only when its folder is on the PATH. Says how to use the command, and
+        # offers to put the folder on the PATH when it is not.
+        case ":$path_at_start:" in
+            *":$command_dir:"*)
+                echo 'Type mwops in a terminal to start MWops.'
+                return ;;
+        esac
+        # The file a new terminal reads, for the shells this installer knows.
+        local settings='' shown
+        case "${SHELL##*/}" in
+            bash) settings="$HOME/.bashrc" ;;
+            zsh) settings="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        esac
+        shown="${command_dir/#"$HOME"/\~}"
+        if [ -n "$settings" ] && grep -q -F -- "${command_dir#"$HOME"/}" "$settings" 2>/dev/null; then
+            echo "The folder $shown is not on the PATH of this terminal, but ${settings/#"$HOME"/\~} adds it."
+            echo 'Open a new terminal and type mwops to start MWops.'
+            return
+        fi
+        echo "The folder $shown is not on your PATH, so a terminal does not find the command yet."
+        if [ -n "$settings" ] && confirm "Add the folder to your PATH in ${settings/#"$HOME"/\~}?"; then
+            local folder="$command_dir"
+            # Written with $HOME, so that the line stays right when the home folder moves.
+            case "$folder" in "$HOME"/*) folder="\$HOME/${folder#"$HOME"/}" ;; esac
+            if {
+                echo
+                echo '# Added by the MWops installer, so that the command mwops is found.'
+                echo "case \":\$PATH:\" in *\":$folder:\"*) ;; *) export PATH=\"\$PATH:$folder\" ;; esac"
+            } >> "$settings" 2>/dev/null; then
+                echo "Added. Open a new terminal and type mwops to start MWops."
+                return
+            fi
+            warn "$settings could not be written."
+        fi
+        echo "Add $shown to your PATH to use the command. Until then, start MWops with:"
+        echo "  bash \"$start_script\""
+    }
+
     # ------------------------------------------------------------------------------------------------
     echo "${cyan}MWops installer${plain}"
 
@@ -585,8 +653,16 @@ for window in state.get("windows") or []:
         die "MWops does not start with Python $python_version. Nothing else was changed."
     echo "${green}MWops is installed and starts.${plain}"
 
-    # --- 3. Shortcuts --------------------------------------------------------------------------------
-    step 'Shortcuts'
+    # --- 3. Command and shortcuts --------------------------------------------------------------------
+    step 'Command and shortcuts'
+    [ -n "$command_dir" ] || command_dir="$HOME/.local/bin"
+    local has_command=0
+    if [ "$no_command" -eq 0 ] &&
+            confirm 'Create the command "mwops", so that typing mwops in a terminal starts MWops?' &&
+            make_command; then
+        has_command=1
+        explain_command
+    fi
     if [ -z "$desktop_dir" ]; then
         if command -v xdg-user-dir >/dev/null 2>&1; then desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null)"; fi
         # xdg-user-dir answers with the home folder when no Desktop folder is set.
@@ -607,8 +683,8 @@ for window in state.get("windows") or []:
     local start_text='Start MWops: update, start the server and open the page'
     [ "$on_desktop" -eq 0 ] || make_shortcut "$desktop_dir" 'mwops.desktop' 'MWops' '' "$start_text"
     [ "$in_menu" -eq 0 ] || make_shortcut "$menu_dir" 'mwops.desktop' 'MWops' '' "$start_text"
-    if [ "$on_desktop" -eq 0 ] && [ "$in_menu" -eq 0 ]; then
-        echo 'No shortcuts. Start MWops with:'
+    if [ "$on_desktop" -eq 0 ] && [ "$in_menu" -eq 0 ] && [ "$has_command" -eq 0 ]; then
+        echo 'No command and no shortcuts. Start MWops with:'
         echo "  bash \"$start_script\""
     fi
 
@@ -634,7 +710,9 @@ for window in state.get("windows") or []:
             make_shortcut "$desktop_dir" 'mwops-remote.desktop' 'MWops (remote)' "--remote $remote_mode" "$remote_text"
         [ "$in_menu" -eq 0 ] ||
             make_shortcut "$menu_dir" 'mwops-remote.desktop' 'MWops (remote)' "--remote $remote_mode" "$remote_text"
-        if [ "$on_desktop" -eq 0 ] && [ "$in_menu" -eq 0 ]; then
+        if [ "$has_command" -eq 1 ]; then
+            echo "With the command, start MWops with remote access with:  mwops --remote $remote_mode"
+        elif [ "$on_desktop" -eq 0 ] && [ "$in_menu" -eq 0 ]; then
             echo 'Start MWops with remote access with:'
             echo "  bash \"$start_script\" --remote $remote_mode"
         fi

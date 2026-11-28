@@ -22,7 +22,8 @@ main() {
             --no-browser) no_browser=1 ;;
             --no-update) no_update=1 ;;
             -h|--help)
-                echo 'start.sh [--port 8765] [--remote off|view|control] [--no-browser] [--no-update]'
+                echo 'mwops [--port 8765] [--remote off|view|control] [--no-browser] [--no-update]'
+                echo '(without the command: bash launcher/start.sh, with the same options)'
                 return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
