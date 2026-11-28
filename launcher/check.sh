@@ -96,6 +96,23 @@ print(f"   program: {claude}")
 print(f"   version: {(out or err).strip()[:60]}")
 print(f"   sign-in: {sign_in(claude, tempfile.gettempdir())}")
 print(f"   variables of Claude Code set here (names only): {names(os.environ)}")
+# In your own shell "claude" can be something else than this program: an alias or a function from
+# ~/.zshrc or ~/.bashrc that adds a key or settings. MWops starts the program itself, without those.
+shell = os.environ.get("SHELL") or ""
+if os.path.basename(shell) in ("zsh", "bash") and shutil.which(shell):
+    ask = "whence -w claude" if shell.endswith("zsh") else "type -t claude"
+    try:
+        proc = subprocess.run([shell, "-ic", f"printf 'MWOPS-KIND:'; {ask}"], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10, start_new_session=True)
+        kind = proc.stdout.rsplit("MWOPS-KIND:", 1)[-1].strip().split(":")[-1].strip() if "MWOPS-KIND:" in proc.stdout else ""
+    except (OSError, subprocess.SubprocessError):
+        kind = ""
+    if kind in ("alias", "function"):
+        print(f"   >> In your shell ({os.path.basename(shell)}), claude is a shell {kind}, not this program directly.")
+        print("      What it adds (a key, an address, settings) is there when you type claude, but NOT when MWops")
+        print("      starts Claude Code. Compare:  command claude -p hi")
+    elif kind:
+        print(f"   in your shell ({os.path.basename(shell)}), claude is: a {kind}")
 
 print()
 print(f"3. A running MWops (port {port})")
