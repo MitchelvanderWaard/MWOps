@@ -163,20 +163,25 @@ terminal window or Ctrl+C stops the server. Options go after either form: `mwops
 port, `--no-update` skips the update and `--no-browser` leaves the browser closed. On a computer without a desktop the window shows the address instead
 of opening a browser.
 
-MWops starts Claude Code as a program. Two things from the settings of your shell (`~/.zshrc`, `~/.bashrc`) are
-not there for a program by themselves, so each start asks bash and zsh, whichever of the two has settings in your
-home folder, for them:
+MWops starts Claude Code as a program, and uses what is there when that works. Only when it does not, each
+start falls back on the settings of your shell (`~/.zshrc`, `~/.bashrc`), in this order:
 
-- An alias or function named `claude` that adds a key, an address or settings (for example
-  `alias claude='ANTHROPIC_API_KEY=... claude'`). It exists only inside the shell, so `claude` works when you
-  type it and fails when a program starts it. The launcher takes over the variables of Claude Code that the alias
-  or function gives the program (the ones that start with `ANTHROPIC_` or `CLAUDE_CODE_USE_`, and
-  `CLAUDE_CONFIG_DIR`).
-- With a start from a shortcut on the desktop: everything those files export, because a shortcut does not read
-  them. The launcher takes over the same variables when Claude Code is not signed in without them.
+1. **The program as it is.** Signed in, and nothing in your shell that changes it: MWops asks nothing and uses
+   it.
+2. **What your shell exports.** A shortcut on the desktop does not read `~/.zshrc` or `~/.bashrc`, so a key that
+   is exported there is missing. When Claude Code is not signed in, the launcher takes over the variables of
+   Claude Code those files export (the ones that start with `ANTHROPIC_` or `CLAUDE_CODE_USE_`, and
+   `CLAUDE_CONFIG_DIR`).
+3. **Last resort: an alias or function named `claude`.** One that adds a key or an address, such as
+   `alias claude='ANTHROPIC_API_KEY=... claude'`, exists only inside the shell: `claude` works when you type it
+   and fails when a program starts it. A stored sign-in that has expired still counts as signed in, so only a
+   real question tells which works. The launcher asks Claude one short question with the program as it is; if
+   that answers, the alias is not used. If it fails, it asks once more with what the alias adds and uses that
+   when it answers. This costs one or two short questions per start, and only for someone with such an alias.
 
-The window names the variables it took over, never their values. A key that is only a variable without the word
-`export`, and is not used by an alias or function either, reaches no program: write `export ANTHROPIC_API_KEY=...`.
+The window says what it used and names the variables, never their values. The better fix for the last case is to
+export the variable in the settings of your shell, so that every program gets it. A key that is only a variable
+without the word `export`, and is not used by an alias or function either, reaches no program.
 
 An MWops that is already running keeps the sign-in it was started with: a new start only opens its page. After
 changing the key or signing in differently, stop MWops first (Ctrl+C in its window) and start it again.
