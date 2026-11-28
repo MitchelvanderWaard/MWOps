@@ -99,6 +99,80 @@ never touches them and they never end up in the MWops repository. A new installa
 one on the page, or see *Research, step 3: creating a project*. Keep the project folder itself outside the
 install folder.
 
+## Installing on Linux
+
+Open a terminal and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MitchelvanderWaard/MWOps/main/install.sh | bash
+```
+
+The installer does the same as the one for Windows: it asks before it installs anything, and running it again
+repairs or updates an installation.
+
+1. It installs what is missing. Git comes from the package manager of your distribution (`apt`, `dnf`, `pacman`
+   or `zypper`; `sudo` asks for your password). Python 3.14 comes from the package manager too when it has one;
+   when it has not (Ubuntu 24.04, for example), the installer offers to install Python in your user folder with
+   [uv](https://docs.astral.sh/uv/), without administrator rights. Claude Code comes from its official installer.
+2. It downloads MWops to a folder you choose; the default is `MWops` in your home folder.
+3. It creates a shortcut on the Desktop and one in the application menu, each only if you say yes. The shortcut
+   opens a terminal window. Some desktops ask once whether a new shortcut on the Desktop may be started.
+4. It sets up remote access if you say yes (see below).
+5. It tests Claude Code and shows your plan limits, the same way as on Windows.
+6. It offers to start MWops, in the terminal you are in.
+
+Options go after `bash -s --`, for example `curl ... | bash -s -- --no-start`: `--install-dir DIR`,
+`--shortcuts ask|both|desktop|menu|none`, `--remote ask|no|view|control`, `--no-firewall`, `--no-claude-test`,
+`--no-prompt` and `--no-start`. `MWOPS_DIR` and `MWOPS_REPO` work as on Windows.
+
+Tried on Ubuntu 24.04 and 26.04. The steps that install Git and Python with `dnf`, `pacman` and `zypper` have not
+been run yet.
+
+### Starting MWops on Linux
+
+Use the shortcut, or:
+
+```bash
+bash ~/MWops/launcher/start.sh
+```
+
+Each start does what the start on Windows does: open the page if MWops is already running, otherwise update,
+check the tools, install new Python packages and start the server on `http://127.0.0.1:8765/`. Closing the
+terminal window or Ctrl+C stops the server. `--port 8770` takes another port, `--no-update` skips the update and
+`--no-browser` leaves the browser closed. On a computer without a desktop the window shows the address instead
+of opening a browser.
+
+### Remote access on Linux
+
+The installer creates a second shortcut, *MWops (remote)*; without a shortcut, add `--remote view` or
+`--remote control` to the command above. The window shows the address to open on the other device.
+
+Linux has no firewall that is the same everywhere. `launcher/firewall.sh` knows two: `ufw` (usual on Ubuntu and
+Debian) and `firewalld` (usual on Fedora and openSUSE). When one of them is active, the installer creates rules
+that allow inbound TCP on port 8765 from the private IPv4 ranges only (`10.0.0.0/8`, `172.16.0.0/12` and
+`192.168.0.0/16`: the addresses a home network hands out); `sudo` asks for your password for that. When neither is
+active, nothing is changed, and another firewall on the computer (your own `nftables` rules, for example) has to
+allow the port itself. Unlike the rule on Windows, these rules are not tied to one kind of network or to one
+program: remote access is on only while MWops runs from the remote shortcut.
+
+Each start with the remote shortcut checks the rules without changing anything. Reading the rules of `ufw` needs
+administrator rights, so there the window can only say that it could not look. To check, create or remove the
+rules yourself:
+
+```bash
+bash ~/MWops/launcher/firewall.sh --check
+```
+
+```bash
+bash ~/MWops/launcher/firewall.sh
+```
+
+```bash
+bash ~/MWops/launcher/firewall.sh --remove
+```
+
+Add `--port 8770` for another port.
+
 ## Folders
 
 | Folder | Contents |

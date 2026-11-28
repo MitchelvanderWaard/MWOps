@@ -4392,7 +4392,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    allow_reuse_address = False      # op Windows zou een tweede pagina anders ongemerkt dezelfde poort delen
+    # Op Windows zou een tweede pagina anders ongemerkt dezelfde poort delen. Op Linux deelt een tweede pagina de
+    # poort ook hiermee niet, en zonder dit lukt opnieuw starten pas een minuut na het stoppen (TIME_WAIT).
+    allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
 
     def verify_request(self, request, client_address) -> bool:
