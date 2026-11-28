@@ -3522,17 +3522,19 @@ def gate_items(rows: list[dict], state: str, ident: str) -> str:
 
 def gate_html(item: dict) -> str:
     """De poort van een run, live: per stap of hij wacht, loopt, slaagde of zakte, en wat er nog komt."""
-    steps, guard = item["steps"], item.get("protected")
+    steps, guard, secrets = item["steps"], item.get("protected"), item.get("secrets")
     at = next((i for i, s in enumerate(steps) if s["state"] == gate.BUSY), None)
     if item["live"]:
         where = (f"stap {at + 1} van {len(steps)}: {esc(steps[at]['name'])}" if at is not None else
-                 "beschermde bestanden" if guard and guard["state"] == gate.BUSY else "rondt af")
+                 "beschermde bestanden" if guard and guard["state"] == gate.BUSY else
+                 "geheimen" if secrets and secrets["state"] == gate.BUSY else "rondt af")
         head, cls = f'<b>Poort</b> <span class="busy">draait</span> · {where} · {since(item["start"])}', ""
     elif item["broken"]:
         head, cls = '<b class="bad">Poort afgebroken</b> · de run stopte terwijl de poort draaide', " bad"
     else:
         took = span((item.get("end") or item["start"]) - item["start"])
         failed = "beschermde bestanden" if guard and guard["state"] == gate.FAILED else \
+            "geheimen" if secrets and secrets["state"] == gate.FAILED else \
             next((s["name"] for s in steps if s["state"] == gate.FAILED), "")
         head, cls = (f'<b class="ok">Poort geslaagd</b> · {took}', " ok") if item.get("ok") else \
             ('<b class="bad">Poort gezakt</b>' + (f" op {esc(failed)}" if failed else "") + f" · {took}", " bad")
@@ -3542,6 +3544,12 @@ def gate_html(item: dict) -> str:
         text = {gate.PASSED: "ongewijzigd", gate.BUSY: "worden gecontroleerd"}.get(guard["state"], "gewijzigd")
         found = "".join(f'<div class="p-fout bad">{esc(v)}</div>' for v in guard.get("found") or [])
         rows.append(f'<div class="p-stap"><span class="stip {mcls}">{mark}</span><div><b>beschermde bestanden</b> '
+                    f'· {text}{found}</div></div>')
+    if secrets:
+        mark, mcls = GATE_MARK.get(secrets["state"], ("○", "muted"))
+        text = {gate.PASSED: "geen gevonden", gate.BUSY: "worden gezocht"}.get(secrets["state"], "gevonden")
+        found = "".join(f'<div class="p-fout bad">{esc(v)}</div>' for v in secrets.get("found") or [])
+        rows.append(f'<div class="p-stap"><span class="stip {mcls}">{mark}</span><div><b>geheimen</b> '
                     f'· {text}{found}</div></div>')
     for step in steps:
         state = step["state"]

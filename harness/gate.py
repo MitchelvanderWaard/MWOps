@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+import leaks
 from common import HARNESS, HOME, stamp, trim
 
 
@@ -214,6 +215,7 @@ class Track:
         self.path = outdir / f"{prefix}{PROGRESS}"
         self.data = {"pid": os.getpid(), "start": time.time(), "end": None, "ok": None, "mode": "",
                      "protected": {"state": BUSY, "found": []} if protected else None,
+                     "secrets": {"state": BUSY, "found": []},
                      "steps": [{"name": name, "state": WAIT} for name in names]}
         try:
             outdir.mkdir(parents=True, exist_ok=True)
@@ -221,8 +223,10 @@ class Track:
             pass
         _write(self.path, self.data)
 
-    def plan(self, steps: list[dict], mode: str, workdir: Path, broken: list[str]) -> None:
-        """De stappen zoals ze deze keer draaien, en de uitslag van de beschermde bestanden."""
+    def plan(self, steps: list[dict], mode: str, workdir: Path, broken: list[str],
+             leaked: list[str] | None = None) -> None:
+        """De stappen zoals ze deze keer draaien, en de uitslag van de beschermde bestanden en van de geheimen
+        (leaked None: niet gecontroleerd, want er is geen git)."""
         rows = []
         for step in steps:
             row = {"name": step["name"], "state": WAIT, "note": step.get("note", "")}
@@ -233,6 +237,8 @@ class Track:
         self.data.update(mode=mode, steps=rows)
         if self.data["protected"]:
             self.data["protected"] = {"state": FAILED if broken else PASSED, "found": list(broken)}
+        self.data["secrets"] = None if leaked is None else {"state": FAILED if leaked else PASSED,
+                                                            "found": list(leaked)}
         _write(self.path, self.data)
 
     def step(self, index: int, **fields) -> None:
@@ -324,9 +330,10 @@ def read_progress(path: Path, running=None) -> dict | None:
                 row["state"] = UNRUN
         step["items"] = rows
     protected = data.get("protected") if isinstance(data.get("protected"), dict) else None
+    secrets = data.get("secrets") if isinstance(data.get("secrets"), dict) else None
     return {"start": start, "end": data.get("end"), "ok": data.get("ok"), "live": live,
             "broken": not ended and not live, "mode": str(data.get("mode") or ""), "protected": protected,
-            "steps": steps}
+            "secrets": secrets, "steps": steps}
 
 
 def watched(outdir: Path) -> list[Path]:
@@ -712,21 +719,27 @@ def run_gate(profile: dict, workdir: Path, outdir: Path, snap: dict | None = Non
 
     permit: de sessie mag om toestemming vragen voor een beschermd bestand; de uitslag zegt dat dan erbij.
     clear: deze poort beslist over het project zelf (een ticket, of los in de projectmap). Slaagt hij, en slaagt
-    daarbij een stap die als bekende fout gemerkt is volledig, dan verdwijnt die markering (forget_known)."""
+    daarbij een stap die als bekende fout gemerkt is volledig, dan verdwijnt die markering (forget_known).
+
+    Elke poort controleert ook, vóór de stappen, of er geheimen (wachtwoorden, sleutels, tokens) in de bestanden
+    staan die vastgelegd zouden worden (leaks.scan): de gewijzigde bestanden, of zonder die lijst alles wat afwijkt
+    van de laatste commit. Dat hangt niet van het profiel af en is geen stap die als bekende fout te merken is."""
     marks = known(profile["name"]) if profile.get("name") else {}
     track = Track(outdir, prefix, [step["name"] for step in profile["gate"]], bool(snap))
     broken = violations(workdir, snap, allow or []) if snap else []
+    leaked = leaks.scan(workdir, changed, profile.get("secrets_allow"))
     wanted, mode = narrow(profile, workdir, snap, scope, changed)
-    track.plan(wanted, mode, workdir, broken)
-    steps = [] if broken else run_steps(wanted, workdir, outdir, prefix, track, known=set(marks))
-    ok = not broken and all(s["ok"] for s in steps) and len(steps) == len(profile["gate"])
-    failed = "beschermde bestanden" if broken else next((s["name"] for s in steps if not s["ok"]), "")
+    track.plan(wanted, mode, workdir, broken, leaked)
+    steps = [] if broken or leaked else run_steps(wanted, workdir, outdir, prefix, track, known=set(marks))
+    ok = not broken and not leaked and all(s["ok"] for s in steps) and len(steps) == len(profile["gate"])
+    failed = "beschermde bestanden" if broken else leaks.NAME if leaked else \
+        next((s["name"] for s in steps if not s["ok"]), "")
     cleared = [s["name"] for s in steps if s["name"] in marks and s["rc"] == 0 and s.get("full")
                and not s.get("skipped")] if clear and ok else []
     if cleared:
         forget_known(profile["name"], cleared, "slaagt weer")
     result = {"ok": ok, "failed_step": failed, "violations": broken, "violation_files": violation_files(broken),
-              "steps": steps, "mode": mode, "known": [s["name"] for s in steps if s.get("known")],
+              "secrets": leaked or [], "secrets_checked": leaked is not None, "steps": steps, "mode": mode, "known": [s["name"] for s in steps if s.get("known")],
               "cleared": cleared}
     result["summary"] = summary(result, profile, permit)
     track.finish(ok)
@@ -736,8 +749,12 @@ def run_gate(profile: dict, workdir: Path, outdir: Path, snap: dict | None = Non
 def summary(result: dict, profile: dict, permit: bool = False) -> str:
     """Korte uitslag voor de agent en voor de mens: geslaagd of gezakt, plus alleen de foutregels."""
     lines = ["POORT: " + ("GESLAAGD" if result["ok"] else f"GEZAKT (stap: {result['failed_step']})")]
-    if result.get("mode") and not result["violations"]:
+    if result.get("mode") and not result["violations"] and not result.get("secrets"):
         lines.append(result["mode"])
+    if result.get("secrets"):
+        lines.append("Mogelijke geheimen in bestanden die vastgelegd zouden worden (de waarde zelf staat hier niet):")
+        lines += [f"  - {v}" for v in result["secrets"]]
+        lines += leaks.advice(result["secrets"])
     if result["violations"]:
         lines.append("Beschermde bestanden mogen niet gewijzigd of verwijderd worden:")
         lines += [f"  - {v}" for v in result["violations"]]

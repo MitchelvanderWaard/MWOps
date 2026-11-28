@@ -161,6 +161,42 @@ no longer makes the ticket `geblokkeerd` (blocked) or `gezakt` (failed): it beco
 (waiting for permission) and you decide (see "Permission for protected files"). A session can also report
 this in advance.
 
+### No secrets in git
+
+Every gate of every project also checks for secrets, whatever the profile says and also when `gate` is empty.
+It runs before the steps and looks at the files that would be committed: what the run changed, or, when the
+gate is started on its own, everything that differs from the last commit and that git does not ignore. If it
+finds something, the gate fails at `geheimen` (secrets) without running the steps, and the session gets a fix
+round like after any other failed gate. It finds two kinds of things:
+
+- a file whose name says it holds secrets (`.env`, `.env.local`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`,
+  `secrets.yaml`, ...) and that git would commit. An example next to it (`.env.example`, `*.sample`,
+  `*.template`) is fine;
+- a line that looks like a real credential: a private key, a token or key from GitHub, GitLab, AWS, Anthropic,
+  OpenAI, Slack, Stripe, Google, npm, PyPI or SendGrid, a password in an address
+  (`postgres://user:password@host`), or a literal value for a field named like `password`, `api_key`, `secret`
+  or `access_token`.
+
+The way to fix a finding is the same every time: the code reads the value from an environment variable or from
+a local file that `.gitignore` lists, and only an example with a placeholder value is committed. A file git
+already tracks comes out with `git rm --cached <file>` (the file itself stays). Ticket sessions get this as a
+rule in their prompt; the test set does not, so its prompt stays the same.
+
+- The result names the file, the line and the kind of secret, never the value: it goes to logs, the session
+  and the page.
+- Fake values in tests pass when they say so: `test`, `fake`, `dummy`, `example` or `placeholder` in the value.
+  A reference such as `${API_KEY}` or `os.environ[...]` is not a secret.
+- A finding that is wrong goes in `secrets_allow` of the profile (patterns of paths). Only the owner can do
+  that; a session reports it as a blockage.
+- The harness also checks right before it commits itself (`commit`, the automatic commit after a passed gate,
+  and merging a ticket's own branch), and then refuses, also with `--force`: a secret that was committed once
+  stays in the history, even after it is removed.
+- A project folder that is not a git repository commits nothing, so there is nothing to check.
+- Binary files, files over 2 MB and files that go through Git LFS are not read.
+
+Code: `harness/leaks.py`. Tested with `staging/werkmappen/proef/proef_geheimen.py` (50 cases, no tokens), and
+over every tracked file of two existing projects (about 1,500 files) without a false finding.
+
 ### Progress of the gate
 
 While the gate runs, the conversation next to the ticket shows a box *Poort* (gate) with the state of each
@@ -799,6 +835,7 @@ stage. The session of that ticket then gets that bug to fix.
 | profile | `auto_commit` | commit by itself after a passed gate (on by default) |
 | profile | `auto_next`, `auto_next_max` | pick up the next ticket after a passed one (off by default); at most this many in a row |
 | profile | `gate_ignore` | files no gate step cares about; only with a selection |
+| profile | `secrets_allow` | paths the check for secrets skips; only for findings that are wrong (see *No secrets in git*) |
 | profile | `select` in a step of `gate` | how that step runs a selection (see above) |
 | ticket | `model` | another model than the profile's for this ticket |
 | ticket | `controles` | the checks that belong to this ticket |

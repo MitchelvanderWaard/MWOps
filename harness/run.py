@@ -14,6 +14,7 @@ from pathlib import Path
 from common import HARNESS, HOME, RUNS, ledger, open_questions, parse_ticket, stamp, ticket_problems
 import chat
 import knowledge
+import leaks
 import limits
 import notes
 import pack
@@ -432,6 +433,7 @@ def build_prompt(ticket: dict, profile: dict, handover: str = "", ask: bool | No
         + (PERMISSION_RULE if ask is not None else "")
         + (ASK_RULE if ask else AUTO_RULE if ask is False else "")
         + (notes.session_rule(profile, ticket) if ask is not None else "")
+        + (SECRETS_RULE if ask is not None else "")
         + ("- Do not commit and do not stage anything; the harness commits your changes itself after the gate "
            "passes." if commit else "- Do not commit; the owner reviews and commits."),
     ]
@@ -593,6 +595,16 @@ AUTO_RULE = (
     "- Auto mode: nobody answers questions during this run, so do not ask any. Where the ticket leaves a choice "
     "open, take the option that fits the project's documents and existing code best, and list every such choice "
     "under \"Assumptions\" in your summary.\n")
+# Geheimen (leaks.py): elke poort zakt op een wachtwoord, sleutel of token in een bestand dat vastgelegd zou worden.
+# Alleen voor ticketsessies; de vaste tekst van de testset blijft gelijk.
+SECRETS_RULE = (
+    "- Never write a credential (password, API key, token, private key, connection string with a password) into a "
+    "file. Code reads it from an environment variable or from a local file that `.gitignore` lists (for example "
+    "`.env`); commit only an example with a placeholder value (for example `.env.example` with "
+    "`API_KEY=your-key-here`), and add the local file to `.gitignore` if it is not there yet. Fake values in tests "
+    "say so (`test`, `fake`, `dummy`, `example` or `placeholder` in the value). The gate fails on anything that "
+    "looks like a real secret in the files you changed.\n")
+
 PERMISSION_RULE = (
     "- Instead of blocking: if the ticket can be done but only by changing a protected file that is not named in "
     "the exception above (for example an existing test script or check whose expectation the ticket contradicts, "
@@ -1104,6 +1116,16 @@ def _land(profile: dict, ticket: dict, outdir: Path, state: dict, env: dict, wor
                       + ", ".join(f for f in folded["files"] if f in loose) + ". De notities van dit ticket staan er "
                       "wel in; leg die bestanden vast samen met het andere werk dat erin zit.")
         sha = ""
+        # Het laatste vangnet vóór de commit: geen geheimen in wat er nu klaarstaat (ook wat het samenvoegen of de
+        # notities erbij brachten).
+        staged = [s for s in git(root, "-c", "core.quotepath=false", "diff", "--cached", "--name-only")[1]
+                  .splitlines() if s]
+        found = leaks.scan(root, staged, profile.get("secrets_allow")) or []
+        if found:
+            git(root, "reset", "--merge")
+            land_note(outdir, state, "er staan mogelijke geheimen in wat vastgelegd zou worden; er is niets "
+                                     "vastgelegd:\n  " + "\n  ".join(found) + "\n" + "\n".join(leaks.advice(found)))
+            return 0
         if git(root, "diff", "--cached", "--quiet")[0] != 0:
             subject, body = work.commit_text(profile, ticket, message)
             rc, out, err = git(root, "commit", "-m", subject, "-m", body)

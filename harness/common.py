@@ -41,6 +41,7 @@ DEFAULTS = {
     "auto_next_max": 10,             # hoogstens zoveel tickets achter elkaar in één keten
     "limit_wait_h": 6,               # gebruikslimiet op: zo lang wacht een run hoogstens op de reset, daarna stopt hij
     "gate_ignore": [],               # bestanden waar geen poortstap om geeft (bijv. docs/*); telt alleen bij een selectie
+    "secrets_allow": [],             # paden (patronen) die de controle op geheimen overslaat; alleen voor vondsten die niet kloppen
     "notes": None,                   # notities per ticket die de harness in gedeelde documenten zet (zie notes.py)
     "pack": None,                    # contextpakket per ticket in de prompt van de sessie (zie pack.py); None = uit
     "permission_mode": "acceptEdits",

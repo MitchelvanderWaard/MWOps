@@ -2316,6 +2316,10 @@ LOG = (
     (r'(<b class="bad">)Poort gezakt(</b>)(?: op )?', lambda m: f"{m.group(1)}Gate failed{m.group(2)}"
      + (" at " if m.group(0).endswith(" op ") else "")),
     (r"beschermde bestanden", "protected files"), (r"</b> · ongewijzigd", "</b> · unchanged"),
+    (r"<b>geheimen</b> · geen gevonden", "<b>secrets</b> · none found"),
+    (r"<b>geheimen</b> · worden gezocht", "<b>secrets</b> · being checked"),
+    (r"<b>geheimen</b> · gevonden", "<b>secrets</b> · found"), (r" · geheimen · ", " · secrets · "),
+    (r"(Gate failed</b> at )geheimen", r"\1secrets"),
     (r"</b> · worden gecontroleerd", "</b> · being checked"), (r"</b> · gewijzigd", "</b> · changed"),
     # de stand van een stap van de poort
     (r"</b> · gezakt \(bekend\)", "</b> · failed (known failure, does not count)"),

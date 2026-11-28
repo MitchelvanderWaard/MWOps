@@ -1359,6 +1359,13 @@ def commit_ticket(profile: dict, ticket: dict, state: str, message: str = "", fi
         print("Er staan al andere bestanden klaar om vast te leggen (staged):\n  " + "\n  ".join(others)
               + "\nLeg die eerst zelf vast of haal ze uit de index.")
         return 1
+    import leaks                                            # hier en niet bovenaan, zoals notes
+    found = leaks.scan(Path(root), files, profile.get("secrets_allow")) or []
+    if found:
+        # Ook met --force niet: een geheim in git is niet terug te draaien door het later weg te halen.
+        print("Niet vastgelegd: mogelijke geheimen in deze bestanden (de waarde zelf staat hier niet):\n  "
+              + "\n  ".join(found) + "\n" + "\n".join(leaks.advice(found)))
+        return 1
     subject, body = commit_text(profile, ticket, message)
     rc, _, err = git(root, "add", "--", *files)
     if rc != 0:
