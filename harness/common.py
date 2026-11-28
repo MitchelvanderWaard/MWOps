@@ -45,8 +45,8 @@ DEFAULTS = {
     "notes": None,                   # notities per ticket die de harness in gedeelde documenten zet (zie notes.py)
     "pack": None,                    # contextpakket per ticket in de prompt van de sessie (zie pack.py); None = uit
     # De lijst van tickets in de prompt van een ticketsessie en de tools van lookup.py om meer op te halen (zie
-    # lookup_config). None = uit; dan blijven prompt en opdrachtregel van een ticketsessie zoals ze waren.
-    "lookup": None,
+    # lookup_config). Standaard voor elk project; het profiel kan alleen de lengte van de lijst kiezen.
+    "lookup": {"chars": 4000},
     # De intake: verplicht voor tickets met 'intake: nodig' in de kop (zie run.intake). Model en effort van de sessie,
     # hoeveel intakes tegelijk lopen (ze lezen alleen), hoeveel rondes met de eigenaar er hoogstens zijn.
     "intake": {"model": "sonnet", "effort": "medium", "parallel": 3, "rounds": 3},
@@ -189,15 +189,13 @@ def intake_config(profile: dict) -> dict:
     return cfg
 
 
-def lookup_config(profile: dict) -> dict | None:
+def lookup_config(profile: dict) -> dict:
     """'lookup' uit het profiel: de lijst van tickets in de prompt van een ticketsessie en de tools van lookup.py.
-    None als het profiel er niet om vraagt; 'true' geeft de standaard. chars: zoveel tekens mag de lijst hoogstens
-    zijn; is hij langer, dan staan alleen de tickets van de eigen epic er helemaal in en de andere epics op één regel."""
+    Dat is standaard voor elk project, ook als een ouder profiel 'lookup' uit had staan (false of null): die waarde
+    telt niet meer. chars: zoveel tekens mag de lijst hoogstens zijn; is hij langer, dan staan alleen de tickets van
+    de eigen epic er helemaal in en de andere epics op één regel."""
     raw = profile.get("lookup")
-    if raw is True:
-        raw = {}
-    if not isinstance(raw, dict):
-        return None
+    raw = raw if isinstance(raw, dict) else {}
     try:
         chars = max(500, int(raw.get("chars", 4000)))
     except (TypeError, ValueError):

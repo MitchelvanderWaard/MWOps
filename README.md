@@ -266,7 +266,7 @@ The most important fields in `projects/<name>.json`; the defaults are at the top
 | `allowed_tools` | what an unattended session may run; everything else is refused. The prompt of a ticket session names the git commands that are listed here (see *Command rules*) |
 | `command_hint` | an extra line for this project in the block *Commands in this run* of a ticket session; the test set does not get it (see *Command rules*) |
 | `pack` | a context pack per ticket in the prompt of a ticket session: what earlier tickets decided and built; `true` or `{"chars": 8000, "tickets": 3, "docs": ["docs/*.md"]}`, off without this line (see *A context pack per ticket*) |
-| `lookup` | the list of the project's tickets in the prompt of a ticket session, and three read-only tools to look up more; `true` or `{"chars": 4000}`, off without this line. With it the context pack leaves out its decision rows and stage lines (see *The intake is required, and the ticket list*) |
+| `lookup` | the list of the project's tickets in the prompt of a ticket session, and three read-only tools to look up more. Standard for every project and cannot be switched off (an older `false` no longer counts); `{"chars": 4000}` only sets how long the list may be. The context pack therefore leaves out its decision rows and stage lines (see *The intake is required, and the ticket list*) |
 | `intake` | the intake every new ticket gets: `model` (default sonnet), `effort` (medium), `parallel` (how many run at once, 3), `rounds` (rounds with the owner at most, 3); name only what differs |
 | `builtin_tools` | restricts the built-in toolset; saves fixed tokens per turn |
 | `strict_mcp`, `mcp_config` | load only the named MCP servers |
@@ -2864,9 +2864,9 @@ documents part 6 may point to, as patterns within the project folder.
 A project without `notes` also gets a block: of each ticket from part 1 then the start of the summary with which
 its session ended, without the parts about decisions.
 
-With `lookup` in the profile (since 28 November 2026) the block is smaller: parts 3 and 4 (the decisions) and
-part 5 (the tickets of the stage) are left out, because the session then gets the list of tickets in its prompt
-and can look a decision up itself. The block says so in its first paragraph. See *The intake is required, and
+Since 28 November 2026 the block is smaller: parts 3 and 4 (the decisions) and part 5 (the tickets of the stage)
+are left out, because every ticket session now gets the list of tickets in its prompt and can look a decision up
+itself. The block says so in its first paragraph. See *The intake is required, and
 the ticket list*.
 
 ### The look back at the recorded runs
@@ -3319,7 +3319,7 @@ On the page:
 
 ### The ticket list and the lookup tools in a ticket session
 
-With `lookup` in the profile a ticket session gets, after the context pack, the other tickets of the project, one
+Every ticket session gets, after the context pack, the other tickets of the project, one
 line each in the form `list_tickets` gives (`id [state] title (epic, stage, after, tags)`), as they stood when
 the session started. A call it would make every time anyway is then already done, and the prompt is cached after
 the first request. Above `chars` characters (4000 by default) the list holds the tickets of its own epic and one
@@ -3342,13 +3342,19 @@ outside the read bans of the session; they only read and never return logs of th
 The context pack then leaves out the decision rows (the part sessions seldom used) and the lines of the stage
 (they are in the list); what earlier tickets this ticket builds on wrote stays in it.
 
-Without `lookup` nothing changes for a ticket session: prompt, settings and command line are as before.
+This is standard for every project, also for a profile that had `lookup` off: an older `false` or `null` no
+longer counts. The test set's fixed prompt and command line do not get the list or the tools, so measurements
+stay comparable.
+
+The secrets check (see *No secrets in git*; `harness/leaks.py`) is standard in the same way: it runs in
+every gate of every project, before the steps and also with an empty gate, and no profile field switches it off.
+`secrets_allow` only exempts paths of false finds. A project folder without git is the one place it has nothing to
+check, because the harness commits nothing there.
 
 ### What it does not do
 
 - It does not decide which model a ticket gets, and it does not set a ticket to `klaar`: approving stays yours.
 - It does not check whether a ticket was changed after its intake; run another round yourself if you rewrote it.
-- `lookup` is off for existing projects until you add it to their profile.
 - Whether sessions use the tools, and what the smaller pack does to cost and quality, has not been measured.
 
 ### Tested
@@ -3360,9 +3366,9 @@ files, kind and size in the tickets; the tools at level `intake` and `session` (
 refused where they do not belong); the ticket list, the remark about `na` and the epic in the prompt; a failed
 intake that is not retried until asked; *Answer and check again* resuming the same session in round 2 of 2 with
 the last-round rule, without repeating an answered question, with an assumption written; *Answer and approve*;
-approving a stage at once; `run` refusing a ticket whose intake is due; a ticket session with `lookup` (list,
-smaller pack, tool calls logged with the session label); and without `lookup` no list and no MCP server on the
-command line. The page in the built-in browser on port 8799: saving a ticket, the intake running and asking,
+approving a stage at once; `run` refusing a ticket whose intake is due; a ticket session with the list, the
+smaller pack and its tool calls logged with the session label, also for a profile without `lookup` and one with
+`"lookup": false`. The page in the built-in browser on port 8799: saving a ticket, the intake running and asking,
 two answer buttons, a second round, *Needs you*, *Approve* in a row.
 
 With the real profiles, tickets and runs (read-only): all 318 prompts of the 53 existing tickets (with

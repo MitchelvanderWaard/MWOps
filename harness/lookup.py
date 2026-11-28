@@ -9,7 +9,7 @@ Drie niveaus (--level):
   project  vragen over een project: blauwdruk, epics, tickets, runs en hun logs, dossiers.
   epic     als project, met één epic als uitgangspunt (--epic), plus propose_ticket: een voorstel voor een
            ticket. Dat wordt pas een ticket als de eigenaar het op de pagina aanmaakt.
-  session  voor een ticketsessie (profiel 'lookup'): alleen list_tickets, ticket_summary en get_ticket.
+  session  voor elke ticketsessie: alleen list_tickets, ticket_summary en get_ticket.
   intake   voor een intake: die drie plus get_epic (wat de eigenaar met de planner al besprak).
 
 Een ticketsessie en een intake krijgen daarnaast de lijst van tickets in hun prompt (ticket_list), zodat ze niet

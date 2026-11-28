@@ -469,9 +469,10 @@ def build(profile: dict, ticket: dict, before: str = "", below: int = 0) -> dict
     cfg = config(profile)
     if not cfg:
         return None
-    # Met 'lookup' in het profiel krijgt de sessie de lijst van tickets en de tools om op te zoeken: dan blijven
-    # de beslissingen (het zwakste deel: zelden opgezocht) en de regels van het stadium (die staan in de lijst) uit.
-    lean = lookup_config(profile) is not None
+    # Elke ticketsessie krijgt de lijst van tickets en de tools om op te zoeken (lookup_config, standaard): daarom
+    # blijven de beslissingen (het zwakste deel: zelden opgezocht) en de regels van het stadium (die staan in de
+    # lijst) uit het blok.
+    lean = bool(lookup_config(profile))
     root = Path(profile["root"])
     ncfg = notes.config(profile)
     log = ncfg["decisions"]["file"] if ncfg and ncfg["decisions"] else ""

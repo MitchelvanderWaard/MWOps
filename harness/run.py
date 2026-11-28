@@ -466,7 +466,8 @@ def build_prompt(ticket: dict, profile: dict, handover: str = "", ask: bool | No
     context = pack.session_block(profile, ticket) if ask is not None else ""
     if context:
         parts.append(context)
-    # De andere tickets van het project op één regel elk, met de tools om meer op te halen (profiel 'lookup').
+    # De andere tickets van het project op één regel elk, met de tools om meer op te halen (standaard; niet in de
+    # vaste tekst van de testset).
     listing = ticket_listing(profile, ticket) if ask is not None else ""
     if listing:
         parts.append(listing)
@@ -477,12 +478,10 @@ def build_prompt(ticket: dict, profile: dict, handover: str = "", ask: bool | No
     return "\n\n".join(parts)
 
 
-def ticket_listing(profile: dict, ticket: dict, force: bool = False) -> str:
-    """De lijst van tickets voor de prompt (lookup.ticket_list); leeg als het profiel er niet om vraagt ('lookup'),
-    tenzij 'force' (de intake krijgt hem altijd). Een fout houdt een run niet tegen: dan is er geen lijst."""
-    cfg = lookup_config(profile) or ({"chars": 4000} if force else None)
-    if not cfg:
-        return ""
+def ticket_listing(profile: dict, ticket: dict) -> str:
+    """De lijst van tickets voor de prompt van een ticketsessie of intake (lookup.ticket_list), standaard voor elk
+    project ('lookup' kiest alleen de lengte). Een fout houdt een run niet tegen: dan is er geen lijst."""
+    cfg = lookup_config(profile)
     import lookup                                      # hier pas: lookup leest bootstrap, en dat leest dit bestand
     try:
         return lookup.ticket_list(profile, ticket, cfg["chars"])
@@ -493,7 +492,7 @@ def ticket_listing(profile: dict, ticket: dict, force: bool = False) -> str:
 
 
 def lookup_level(profile: dict) -> str:
-    """Het niveau van lookup.py voor een ticketsessie: 'session' als het profiel 'lookup' heeft, anders niets."""
+    """Het niveau van lookup.py voor een ticketsessie: 'session', voor elk project (zie lookup_config)."""
     return "session" if lookup_config(profile) else ""
 
 
@@ -1592,7 +1591,7 @@ def intake_prompt(profile: dict, ticket: dict, last: bool) -> str:
     # Wat de eigenaar bij het ticket gaf (schermafbeeldingen, een log) en de dossiers van zijn tags: de intake
     # krijgt ze net als de run te lezen, anders vraagt ze naar iets dat er al ligt.
     background = knowledge.session_rule(profile, ticket)
-    listing = ticket_listing(profile, ticket, force=True)
+    listing = ticket_listing(profile, ticket)
     settled = []
     if ticket["after"]:
         settled.append(f"This ticket comes after {', '.join(ticket['after'])}: those are built first, so their work "
