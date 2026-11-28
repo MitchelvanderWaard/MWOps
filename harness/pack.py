@@ -42,7 +42,7 @@ from pathlib import Path
 
 import notes
 import work
-from common import RUNS
+from common import RUNS, lookup_config
 
 DEFAULTS = {"chars": 8000, "tickets": 3, "docs": []}
 # Zo begint in de notities van een ticket een alinea die een latere sessie moet kennen. De woorden volgen uit wat
@@ -469,6 +469,9 @@ def build(profile: dict, ticket: dict, before: str = "", below: int = 0) -> dict
     cfg = config(profile)
     if not cfg:
         return None
+    # Met 'lookup' in het profiel krijgt de sessie de lijst van tickets en de tools om op te zoeken: dan blijven
+    # de beslissingen (het zwakste deel: zelden opgezocht) en de regels van het stadium (die staan in de lijst) uit.
+    lean = lookup_config(profile) is not None
     root = Path(profile["root"])
     ncfg = notes.config(profile)
     log = ncfg["decisions"]["file"] if ncfg and ncfg["decisions"] else ""
@@ -491,7 +494,9 @@ def build(profile: dict, ticket: dict, before: str = "", below: int = 0) -> dict
             + ", choosing by the files and names in this ticket; no model wrote or checked it. Take it as a starting "
             "point, not as the whole picture: where it and the code differ, the code decides"
             + (f". To find more, start at the top of `{index}`." if index
-               else f". To find more, search `{log}`." if log else "."))
+               else f". To find more, search `{log}`." if log else ".")
+            + (f" Decisions are not copied into this block: search `{log}` for the names this ticket touches, or "
+               "ask ticket_summary for those of one ticket." if lean and log else ""))
     left = budget - len(head)                               # wat er nog bij kan; elk deel kost zijn tekst plus een witregel
 
     def part(header: str, lines: list[str], share: str, skip: bool = True) -> tuple[str, list[int]]:
@@ -533,7 +538,7 @@ def build(profile: dict, ticket: dict, before: str = "", below: int = 0) -> dict
                 + notes_place + ":")
 
     longest = max((stage_head(n) for n in range(1, len(lines) + 1)), key=len, default="")
-    kept = _fit(longest, lines, min(int(budget * SHARE["stage"]) + len(longest), left - 2), skip=False)
+    kept = [] if lean else _fit(longest, lines, min(int(budget * SHARE["stage"]) + len(longest), left - 2), skip=False)
     stage_text = (stage_head(len(kept)) + "\n" + "\n".join(reversed([lines[i] for i in kept]))) if kept else ""
     left -= len(stage_text) + 2 if stage_text else 0
 
@@ -584,6 +589,8 @@ def build(profile: dict, ticket: dict, before: str = "", below: int = 0) -> dict
              f"Before you rely on one, read the whole row: search `{log}` for the line that starts with "
              "`| <number> |`.")
     chosen, rest, taken = [], [], set()
+    if lean:
+        scored = []                                     # zie boven: de sessie zoekt een beslissing zelf op
     room = left - len(intro) - 3
     whole = [r for r in scored if r["named"] >= NAMED]
     # Ruimte die overblijft voor de regels met de eerste woorden: twee vijfde als er rijen zijn die alleen zo komen,

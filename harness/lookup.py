@@ -9,6 +9,11 @@ Drie niveaus (--level):
   project  vragen over een project: blauwdruk, epics, tickets, runs en hun logs, dossiers.
   epic     als project, met één epic als uitgangspunt (--epic), plus propose_ticket: een voorstel voor een
            ticket. Dat wordt pas een ticket als de eigenaar het op de pagina aanmaakt.
+  session  voor een ticketsessie (profiel 'lookup'): alleen list_tickets, ticket_summary en get_ticket.
+  intake   voor een intake: die drie plus get_epic (wat de eigenaar met de planner al besprak).
+
+Een ticketsessie en een intake krijgen daarnaast de lijst van tickets in hun prompt (ticket_list), zodat ze niet
+eerst list_tickets hoeven te vragen; de tools zijn voor wat ze maar soms nodig hebben.
 
   python harness/lookup.py --level project --project demo [--epic E-001] [--dir MAP]
 
@@ -29,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bootstrap
 import knowledge
+import pack
 import work
 from common import HARNESS, HOME, RUNS, load_profile, read_ledger, stamp
 
@@ -274,11 +280,14 @@ def list_epics(p: Project) -> str:
     return paged("\n".join(out) or "Dit project heeft nog geen epics of tickets.")
 
 
-def list_tickets(p: Project, epic: str = "", state: str = "", text: str = "") -> str:
+def list_tickets(p: Project, epic: str = "", state: str = "", text: str = "", tag: str = "") -> str:
     items, states, _ = p.states()
     epic, state, words = str(epic or "").strip(), str(state or "").strip().lower(), str(text or "").lower().split()
+    tag = knowledge.plain(str(tag or "")) if str(tag or "").strip() else ""
     found = []
     for t in items:
+        if tag and not any(knowledge.plain(x) == tag for x in t["tags"]):
+            continue
         if epic.lower() == "los" and t["epic"]:
             continue
         if epic and epic.lower() != "los" and t["epic"].upper() != epic.upper():
@@ -312,6 +321,108 @@ def get_ticket(p: Project, id: str, part: int = 1) -> str:
             + (f"\nRuns ({len(runs)}, nieuwste laatst; run_log voor de logs):\n" + "\n".join(runs[-8:]) if runs
                else "\nNog niet gedraaid."))
     return paged(f"(tickets/{p.name}/{t['path'].name})\n\n{plain(read(t['path']))}{tail}", part)
+
+
+SUMMARY_ROWS, SUMMARY_ROW_CHARS, SUMMARY_FILES = 12, 300, 30   # zoveel laat ticket_summary zien zonder full
+
+
+def finished_run(project: str, tid: str) -> tuple[Path | None, dict]:
+    """De laatste geslaagde run van een ticket waarvan het werk in de projectmap staat (zoals pack.finished)."""
+    for folder in reversed(work.run_dirs(project, tid)):
+        state = work.read_state(folder)
+        if state.get("status") == "geslaagd" and not (state.get("workdir") and not state.get("landed")):
+            return folder, state
+    return None, {}
+
+
+def note_rows(text: str) -> list[str]:
+    """De rijen van de tabel onder '## Decisions' in een notitiebestand, zonder kop en scheidingsregel."""
+    hit = re.search(r"^##\s+Decisions[\s#:]*$", text, re.M | re.I)
+    if not hit:
+        return []
+    rest = text[hit.end():]
+    stop = re.search(r"^##\s+\S", rest, re.M)
+    rows = [line.strip() for line in (rest[:stop.start()] if stop else rest).splitlines()
+            if line.strip().startswith("|")]
+    return [r for r in rows[1:] if not re.fullmatch(r"\|[\s:|-]*\|?", r)] if len(rows) > 1 else []
+
+
+def ticket_summary(p: Project, id: str, full: bool = False, part: int = 1) -> str:
+    """Wat een afgerond ticket besloot en bouwde, kort; met full zijn hele notities. Van een ticket dat nog niet af is
+    alleen zijn stand en doel: half werk van een andere sessie hoort niet in deze context."""
+    t = p.ticket(id)
+    if not t:
+        return f"Ticket {id} bestaat niet in {p.name}. list_tickets geeft de bestaande."
+    full = str(full).strip().lower() in ("true", "1", "ja", "yes")
+    _, states, commits = p.states()
+    state, sha = states.get(t["id"], "?"), (commits or {}).get(t["id"])
+    where = f" (epic {t['epic']}" + (f" stadium {t['stage']}" if t["stage"] else "") + ")" if t["epic"] else ""
+    head = f"{t['id']} [{state}] {t['meta'].get('titel', '')}{where}" + (f", commit {sha}" if isinstance(sha, str) else "")
+    goal = pack._cut(t["sections"].get("doel", ""), 400)
+    folder, run = finished_run(p.name, t["id"])
+    if not folder:
+        return (f"{head}\nNog niet af: er is geen geslaagde run waarvan het werk in de code staat.\nDoel: {goal or '-'}"
+                "\nget_ticket geeft het ticket zelf.")
+    text = read(folder / "ticket_notes.md")
+    if full:
+        body = text.strip() or f"(geen notitiebestand; de samenvatting van de sessie)\n{run.get('summary', '')}"
+        return paged(f"{head}\n(notities van de run {folder.name})\n\n{body}", part)
+    out = [head, f"Doel: {goal or '-'}"]
+    rows = note_rows(text)
+    if rows:
+        out.append(f"Besluiten ({len(rows)}):")
+        out += [f"- {pack._cut(r, SUMMARY_ROW_CHARS)}" for r in rows[:SUMMARY_ROWS]]
+        if len(rows) > SUMMARY_ROWS:
+            out.append(f"- en nog {len(rows) - SUMMARY_ROWS}: ticket_summary(id, full=true)")
+    found = pack.read_notes({"folder": folder, "summary": run.get("summary", "")})
+    if found.get("lead"):
+        out.append(f"Wat het bouwde ({found['from']}): {pack._cut(found['lead'], 800)}")
+    out += [f"Les: {pack._cut(x, 400)}" for x in found.get("lessons", [])[:3]]
+    if found.get("unchecked"):
+        out.append("Niet gecontroleerd of niet gedaan: " + pack._cut(" ".join(found["unchecked"]), 400))
+    try:
+        changed = json.loads(read(folder / "changed.json") or "{}").get("changed") or []
+    except (ValueError, AttributeError):
+        changed = []
+    if changed:
+        out.append(f"Gewijzigde bestanden ({len(changed)}): " + ", ".join(f"`{f}`" for f in changed[:SUMMARY_FILES])
+                   + (f" en nog {len(changed) - SUMMARY_FILES}" if len(changed) > SUMMARY_FILES else ""))
+    out.append("Meer: ticket_summary(id, full=true) geeft de hele notities, get_ticket(id) het ticket zelf.")
+    return "\n".join(out)
+
+
+def ticket_list(profile: dict, ticket: dict, chars: int) -> str:
+    """De tickets van het project, één regel elk zoals list_tickets ze geeft, voor de prompt van een ticketsessie of
+    een intake. Is dat meer dan 'chars' tekens, dan de tickets van de eigen epic helemaal en elke andere epic (en de
+    losse tickets) op één regel. Het ticket zelf staat er niet in: dat staat al in de prompt."""
+    items, states, _ = work.all_states(profile)
+    others = [t for t in items if t["id"] != ticket["id"]]
+    if not others:
+        return ""
+    lines = [ticket_line(t, states) for t in others]
+    intro = ("Tickets of this project besides this one, as they stood when this session started: id [state] title "
+             "(epic, stage, after, tags).")
+    if len("\n".join(lines)) > chars:
+        own = [t for t in others if ticket["epic"] and t["epic"] == ticket["epic"]]
+        lines = [ticket_line(t, states) for t in own]
+        for e in work.epics(profile["name"]):
+            mine = [t for t in others if t["epic"] == e["id"]]
+            if e["id"] != ticket["epic"] and mine:
+                done = sum(states.get(t["id"]) in work.DONE for t in mine)
+                lines.append(f"{e['id']} {e['meta'].get('titel', '')}: {len(mine)} tickets, {done} done "
+                             f"(list_tickets epic={e['id']})")
+        loose = [t for t in others if not t["epic"]]
+        if loose and ticket["epic"]:
+            lines.append(f"Tickets without an epic: {len(loose)} (list_tickets epic=los)")
+        elif loose:
+            lines = [ticket_line(t, states) for t in loose] + lines
+        intro = ("Tickets of this project, as they stood when this session started: those of "
+                 + (f"epic {ticket['epic']}" if ticket["epic"] else "no epic")
+                 + " one per line (id [state] title (epic, stage, after, tags)), the other epics in one line each.")
+    return (f"{intro}\n" + "\n".join(lines) + "\n\nThe server `harness` has read-only tools for more: "
+            "ticket_summary(id) for what a finished ticket decided and built, get_ticket(id) for one ticket in full, "
+            "list_tickets(tag, epic, state, text) to filter. Look an earlier ticket up only when this ticket depends on "
+            "what it did or decided; the list above is usually enough.")
 
 
 def get_epic(p: Project, id: str, part: int = 1) -> str:
@@ -560,9 +671,10 @@ PROJECT_TOOLS = [
     ("project_overview", "Start here: the project's description, blueprint phases, epics with progress, ticket counts "
      "by state, and what is running or waiting now.", {}),
     ("list_epics", "All epics with their stages (state, owner test) and the tickets in each, one line per ticket.", {}),
-    ("list_tickets", "Tickets as one line each (id, state, title, epic, stage, depends on). Filter by epic ('los' = "
-     "no epic), by state (e.g. concept, klaar, gezakt, vastgelegd) and/or by words in title or body.",
-     {"epic": _s("Epic id, or 'los'."), "state": _s("Part of a state name."), "text": _s("Words that must occur.")}),
+    ("list_tickets", "Tickets as one line each (id, state, title, epic, stage, depends on, tags). Filter by epic "
+     "('los' = no epic), by state (e.g. concept, klaar, gezakt, vastgelegd), by tag and/or by words in title or body.",
+     {"epic": _s("Epic id, or 'los'."), "state": _s("Part of a state name."), "text": _s("Words that must occur."),
+      "tag": _s("A tag the ticket has (e.g. a research topic).")}),
     ("get_ticket", "One ticket in full (goal, acceptance, files, scope, Q&A), its state, commit and run history.",
      {"id": _s("Ticket id, e.g. T-012."), "part": _PART}),
     ("get_epic", "One epic in full (request, goal, approach, assumptions, stages, Q&A with the owner) plus its "
@@ -596,14 +708,29 @@ EPIC_TOOLS = [
       "soort": {"type": "string", "enum": ["code", "config", "data", "docs", "tests", "gemengd"]},
       "omvang": {"type": "string", "enum": ["klein", "middel", "groot"]}}),
 ]
+SUMMARY_TOOL = ("ticket_summary", "What a finished ticket decided and built: its decisions, the start of its progress "
+                "notes, its lessons, what it did not check and the files it changed. Short by default; full=true gives "
+                "its whole notes. For a ticket that is not finished: only its state and goal.",
+                {"id": _s("Ticket id, e.g. T-012."), "full": {"type": "boolean", "description": "The whole notes."},
+                 "part": _PART})
 REQUIRED = {"docs_read": ["section"], "docs_search": ["text"], "get_ticket": ["id"], "get_epic": ["id"],
-            "search": ["text"], "ticket_runs": ["id"], "run_log": ["id"], "propose_ticket": ["titel", "doel"]}
+            "search": ["text"], "ticket_runs": ["id"], "run_log": ["id"], "propose_ticket": ["titel", "doel"],
+            "ticket_summary": ["id"]}
+# Een ticketsessie en een intake: alleen wat ze over andere tickets nodig kunnen hebben, zodat de beschrijvingen van
+# de tools zelf haar context klein houden. Geen logs van runs (die zijn ook voor de sessie zelf dicht), geen README.
+LEVELS = ("harness", "project", "epic", "session", "intake")
+SESSION_TOOLS = ("list_tickets", "ticket_summary", "get_ticket")
+INTAKE_TOOLS = SESSION_TOOLS + ("get_epic",)
 
 
 def tools_for(level: str) -> list[dict]:
     # Op project- en epicniveau kan de README ook: 'hoe keur ik een stadium goed' hoort daar net zo goed.
-    chosen = HARNESS_TOOLS if level == "harness" else \
-        PROJECT_TOOLS + HARNESS_TOOLS[1:] + (EPIC_TOOLS if level == "epic" else [])
+    if level in ("session", "intake"):
+        known = {t[0]: t for t in PROJECT_TOOLS + [SUMMARY_TOOL]}
+        chosen = [known[n] for n in (SESSION_TOOLS if level == "session" else INTAKE_TOOLS)]
+    else:
+        chosen = HARNESS_TOOLS if level == "harness" else \
+            PROJECT_TOOLS + HARNESS_TOOLS[1:] + (EPIC_TOOLS if level == "epic" else [])
     return [{"name": name, "description": desc,
              "inputSchema": {"type": "object", "properties": props, **({"required": REQUIRED[name]}
                                                                       if name in REQUIRED else {})}}
@@ -624,14 +751,15 @@ def call(level: str, project: str, epic: str, folder: Path | None, name: str, ar
         return knowledge_tool(p, epic, **args)
     return {"project_overview": project_overview, "list_epics": list_epics, "list_tickets": list_tickets,
             "get_ticket": get_ticket, "get_epic": get_epic, "search": search, "blueprint": blueprint,
-            "ticket_runs": ticket_runs, "run_log": run_log}[name](p, **args)
+            "ticket_runs": ticket_runs, "run_log": run_log, "ticket_summary": ticket_summary}[name](p, **args)
 
 
 # --- MCP over stdio --------------------------------------------------------------------------------------------
 
-def serve(level: str, project: str, epic: str, folder: Path | None, turn: int = 0) -> int:
+def serve(level: str, project: str, epic: str, folder: Path | None, turn: int = 0, session: str = "") -> int:
     """Beantwoordt MCP-berichten tot stdin dichtgaat. Elke toolaanroep komt met zijn volledige uitkomst in
-    lookup.jsonl van het gesprek (met de beurt en de duur), zodat later na te gaan is wat de sessie zag."""
+    lookup.jsonl van het gesprek (met de beurt en de duur), zodat later na te gaan is wat de sessie zag. Bij een
+    ticketsessie of intake is dat de logmap van de run, en 'session' de sessie (het label, zoals a1r0)."""
     log = (folder / "lookup.jsonl") if folder else None
     TURN["nr"] = turn
     out = sys.stdout.buffer
@@ -670,7 +798,8 @@ def serve(level: str, project: str, epic: str, folder: Path | None, turn: int = 
             if log:
                 try:
                     with log.open("a", encoding="utf-8") as handle:
-                        handle.write(json.dumps({"time": stamp(), "beurt": turn, "tool": name, "args": args,
+                        handle.write(json.dumps({"time": stamp(), "beurt": turn, **({"sessie": session} if session else {}),
+                                                 "tool": name, "args": args,
                                                  "chars": len(text), "ms": round((time.perf_counter() - began) * 1000),
                                                  "error": error, "tekst": text}, ensure_ascii=False) + "\n")
                 except OSError:
@@ -684,11 +813,12 @@ def serve(level: str, project: str, epic: str, folder: Path | None, turn: int = 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Opzoektools voor een vraagsessie (MCP over stdio).")
-    ap.add_argument("--level", choices=("harness", "project", "epic"), required=True)
+    ap.add_argument("--level", choices=LEVELS, required=True)
     ap.add_argument("--project", default="")
     ap.add_argument("--epic", default="")
     ap.add_argument("--dir", default="", help="map van het gesprek (voor voorstellen en het toollog)")
     ap.add_argument("--turn", type=int, default=0, help="het nummer van de beurt (voor het toollog)")
+    ap.add_argument("--session", default="", help="het label van de sessie van een run (voor het toollog)")
     ap.add_argument("--call", default="", help="één tool aanroepen en de tekst tonen (om te testen)")
     ap.add_argument("--args", default="{}", help="JSON met de argumenten voor --call")
     a = ap.parse_args()
@@ -697,7 +827,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         print(call(a.level, a.project, a.epic, folder, a.call, json.loads(a.args)))
         return 0
-    return serve(a.level, a.project, a.epic, folder, a.turn)
+    return serve(a.level, a.project, a.epic, folder, a.turn, a.session)
 
 
 if __name__ == "__main__":

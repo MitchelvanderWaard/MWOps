@@ -214,6 +214,27 @@ def read_state(folder: Path) -> dict:
         return {}
 
 
+def intake_dirs(project: str, ticket_id: str) -> list[Path]:
+    """De logmappen van de intakes van een ticket (intake-<tijd>), oudste eerst."""
+    return sorted(d for d in (RUNS / project / ticket_id).glob("intake-*") if d.is_dir())
+
+
+def intake_state(project: str, ticket_id: str, ok: bool = False) -> dict:
+    """De stand van de laatste intake van dit ticket, met 'folder' erbij; met 'ok' de laatste die lukte. Leeg als er
+    geen is. Intakes van vóór de verplichte intake hebben geen state.json en tellen niet."""
+    for folder in reversed(intake_dirs(project, ticket_id)):
+        state = read_state(folder)
+        if state and (not ok or state.get("status") == "klaar"):
+            return {**state, "folder": folder}
+    return {}
+
+
+def intake_running(project: str, ticket_id: str) -> bool:
+    """Of er nu een intake van dit ticket loopt (de laatste staat op bezig en haar proces leeft nog)."""
+    state = intake_state(project, ticket_id)
+    return state.get("status") == "bezig" and bool(state.get("pid")) and alive(int(state["pid"]))
+
+
 def waiting(project: str, ticket_id: str) -> tuple[Path, dict] | None:
     """De laatste run van dit ticket (of plan van deze epic), als die op een antwoord van de eigenaar wacht."""
     base = RUNS / project / "_plan" / ticket_id if ticket_id.startswith("E-") else RUNS / project / ticket_id

@@ -11,12 +11,17 @@ omvang:
 model:
 controles:
 status: concept
+intake: nodig
 mag_wijzigen:
 ---
 <!--
 The field names and their values are read by the harness and stay as they are; only this explanation is English.
 
 status: set it to 'klaar' (ready) when the ticket may be run. After that you do not change it any more.
+intake: 'nodig' (needed) on a new ticket: before it may run, a session that only reads goes through it
+        and the code, fills in soort, omvang, controles and files, and asks only what it cannot settle
+        itself. The harness starts it and sets 'gedaan' (done) afterwards. A ticket without this line
+        (from before the intake was required) does not need one.
 labels: separated by commas; the profile can tie a starting rung to a label (e.g. networking, save).
 tags: topics that have a dossier, separated by commas (e.g. multiplayer, save system); the session gets those
       dossiers to read. The planner fills this in. Empty = none.

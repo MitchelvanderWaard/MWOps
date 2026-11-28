@@ -11,7 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from common import HARNESS, HOME, RUNS, ledger, open_questions, parse_ticket, stamp, ticket_problems
+from common import (HARNESS, HOME, INTAKE_DONE, INTAKE_DUE, RUNS, intake_config, intake_due, ledger, lookup_config,
+                    open_questions, parse_ticket, stamp, ticket_problems)
 import chat
 import knowledge
 import leaks
@@ -45,10 +46,12 @@ INTAKE_SCHEMA = {
         "kind": {"type": "string", "enum": ["code", "config", "data", "docs", "tests", "gemengd"]},
         "size": {"type": "string", "enum": ["klein", "middel", "groot"]},
         "checks": {"type": "array", "items": {"type": "string"}},
+        "assumptions": {"type": "array", "items": {"type": "string"}},
         "note": {"type": "string"},
     },
     "required": ["questions", "touched_files", "kind", "size"],
 }
+LOOKUP_SERVER = "harness"          # de MCP-server van lookup.py; zijn tools heten mcp__harness__<naam>
 
 
 def usage_of(res: dict) -> dict:
@@ -188,14 +191,16 @@ def call_claude(prompt: str, cwd: Path, profile: dict, outdir: Path, tag: str, m
                 schema: dict, resume: str | None = None, tools: list[str] | None = None,
                 env: dict | None = None, dry: bool = False, inbox: bool = False,
                 allow: list[str] | None = None, dirs: list[Path] | None = None,
-                reads: Path | None = None) -> dict:
+                reads: Path | None = None, lookup: str = "") -> dict:
     """Start één headless Claude Code-sessie (of zet een bestaande voort) en geeft het JSON-resultaat terug.
 
     De sessie wordt live meegeschreven in <tag>.stream.jsonl, zodat de pagina kan tonen wat ze doet. Met 'inbox'
     krijgt de sessie de berichten die de eigenaar intussen voor deze run klaarzet (chat.post_message); zij leest
     ze na de stap waar ze dan mee bezig is. 'allow': tools die zonder vragen mogen (bij een eigen 'tools'-lijst),
     'dirs': mappen buiten de projectmap die de sessie mag lezen. 'reads': de leesmap van de run (read_dir); de
-    sessie mag daar lezen en niet schrijven, en de leesmappen van andere runs blijven dicht.
+    sessie mag daar lezen en niet schrijven, en de leesmappen van andere runs blijven dicht. 'lookup': het niveau
+    van lookup.py (session of intake); de sessie krijgt dan die MCP-server erbij, naast die uit het profiel, en mag
+    zijn tools zonder vragen gebruiken. Elke aanroep staat in lookup.jsonl van 'outdir'.
     """
     outdir.mkdir(parents=True, exist_ok=True)
     exe = shutil.which("claude")
@@ -247,19 +252,30 @@ def call_claude(prompt: str, cwd: Path, profile: dict, outdir: Path, tag: str, m
     if profile["budget_usd"]:                          # leeg of 0 = geen plafond (alleen vragen stellen, ask.py)
         cmd[cmd.index("--permission-mode"):cmd.index("--permission-mode")] = \
             ["--max-budget-usd", str(profile["budget_usd"])]
+    extra = [f"mcp__{LOOKUP_SERVER}"] if lookup else []  # de tools van lookup.py: alleen lezen, zonder vragen
     if tools is not None:
         cmd += ["--tools", ",".join(tools)]
-        if allow:
-            cmd += ["--allowedTools", ",".join(allow)]
+        if allow or extra:
+            cmd += ["--allowedTools", ",".join((allow or []) + extra)]
     else:
         if profile["builtin_tools"]:                   # kleinere ingebouwde toolset = minder vaste tokens per sessie
             cmd += ["--tools", ",".join(profile["builtin_tools"])]
-        if profile["allowed_tools"]:
-            cmd += ["--allowedTools", ",".join(x.replace("{home}", HOME.as_posix()) for x in profile["allowed_tools"])]
+        if profile["allowed_tools"] or extra:
+            cmd += ["--allowedTools", ",".join([x.replace("{home}", HOME.as_posix()) for x in profile["allowed_tools"]]
+                                               + extra)]
     if profile["strict_mcp"]:
         cmd.append("--strict-mcp-config")
-    if profile["mcp_config"]:
-        cmd += ["--mcp-config", str(profile["mcp_config"]).format(root=cwd)]
+    configs = [str(profile["mcp_config"]).format(root=cwd)] if profile["mcp_config"] else []
+    if lookup:
+        # Een eigen bestand per sessie: de server schrijft elke aanroep met dit label in lookup.jsonl van de run.
+        own = outdir / f"{tag}.lookup.mcp.json"
+        own.write_text(json.dumps({"mcpServers": {LOOKUP_SERVER: {
+            "type": "stdio", "command": sys.executable,
+            "args": [str(HARNESS / "lookup.py"), "--level", lookup, "--project", profile["name"],
+                     "--dir", str(outdir), "--session", tag]}}}), encoding="utf-8")
+        configs.append(str(own))
+    if configs:
+        cmd += ["--mcp-config", *configs]             # meer dan één: met spaties erachter, zoals Claude Code vraagt
     for folder in (dirs or []) + ([reads] if reads else []):
         cmd += ["--add-dir", str(folder)]
     if resume:
@@ -450,11 +466,35 @@ def build_prompt(ticket: dict, profile: dict, handover: str = "", ask: bool | No
     context = pack.session_block(profile, ticket) if ask is not None else ""
     if context:
         parts.append(context)
+    # De andere tickets van het project op één regel elk, met de tools om meer op te halen (profiel 'lookup').
+    listing = ticket_listing(profile, ticket) if ask is not None else ""
+    if listing:
+        parts.append(listing)
     if profile["extra_prompt"]:
         parts.append(profile["extra_prompt"].replace("{home}", HOME.as_posix()))
     if handover:
         parts.append(handover)
     return "\n\n".join(parts)
+
+
+def ticket_listing(profile: dict, ticket: dict, force: bool = False) -> str:
+    """De lijst van tickets voor de prompt (lookup.ticket_list); leeg als het profiel er niet om vraagt ('lookup'),
+    tenzij 'force' (de intake krijgt hem altijd). Een fout houdt een run niet tegen: dan is er geen lijst."""
+    cfg = lookup_config(profile) or ({"chars": 4000} if force else None)
+    if not cfg:
+        return ""
+    import lookup                                      # hier pas: lookup leest bootstrap, en dat leest dit bestand
+    try:
+        return lookup.ticket_list(profile, ticket, cfg["chars"])
+    except Exception as exc:                            # noqa: BLE001 (zie hierboven)
+        print(f"Lijst van tickets voor {ticket.get('id', '?')} niet gemaakt: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return ""
+
+
+def lookup_level(profile: dict) -> str:
+    """Het niveau van lookup.py voor een ticketsessie: 'session' als het profiel 'lookup' heeft, anders niets."""
+    return "session" if lookup_config(profile) else ""
 
 
 def bash_allowed(profile: dict) -> list[str]:
@@ -988,7 +1028,8 @@ def _land(profile: dict, ticket: dict, outdir: Path, state: dict, env: dict, wor
         tag = f"a{state.get('attempt', 1)}s{state['lands']}"
         res = call_claude(prompt, workdir, profile, outdir, tag, state.get("model") or profile["ladder"][0]["model"],
                           state.get("effort") or profile["ladder"][0]["effort"], schema, resume=state.get("session"),
-                          env=env, inbox=True, reads=read_dir(outdir), dirs=knowledge.session_dirs(profile, ticket))
+                          env=env, inbox=True, reads=read_dir(outdir), dirs=knowledge.session_dirs(profile, ticket),
+                          lookup=lookup_level(profile))
         answer, use = structured(res), usage_of(res)
         if state.get("session") and use["session"] == state["session"]:
             whole = use["cost_usd"]
@@ -1197,7 +1238,7 @@ def _run_loop(profile: dict, ticket: dict, outdir: Path, snap: dict, state: dict
                    + (f"l{state['limits']}" if state.get("limits") else ""))
             res = call_claude(prompt, root, profile, outdir, tag, model, effort, schema,
                               resume=state["session"], env=env, dry=dry, inbox=True, reads=read_dir(outdir),
-                              dirs=knowledge.session_dirs(profile, ticket))
+                              dirs=knowledge.session_dirs(profile, ticket), lookup=lookup_level(profile))
             if dry:
                 print(f"\n--- prompt ---\n{prompt}")
                 return 0
@@ -1517,44 +1558,125 @@ def follow_up(profile: dict, ticket: dict, code: int) -> int:
     return code
 
 
-def intake(profile: dict, ticket_path: str, model: str | None = None) -> int:
-    """Eén vragenronde vooraf: een sessie die alleen mag lezen zet haar vragen in het ticket."""
-    ticket = parse_ticket(ticket_path)
-    outdir = RUNS / profile["name"] / ticket["id"] / f"intake-{stamp()}"
-    step = profile["ladder"][0]
+INTAKE_LAST = (
+    "This is the last round with the owner: ask no questions. Decide what is still open yourself and put each "
+    "choice under assumptions, in the language of the ticket.")
+INTAKE_LOCK = "_intake.json"       # in runs/<project>/: de intakes op de achtergrond (intake_all) lopen al
+
+
+def intake_ready(ticket: dict) -> bool:
+    """Of de intake van dit ticket nu kan beginnen: hij is nodig en het ticket zegt wat het moet worden."""
+    return intake_due(ticket) and bool(ticket["sections"].get("doel")) and bool(ticket["sections"].get("acceptatie"))
+
+
+def intake_report_rules(profile: dict) -> str:
+    """Wat de intake behalve vragen meldt; hetzelfde in de eerste ronde en de rondes daarna."""
+    return ("Also report what you found, so the work can be planned before anything is built:\n"
+            "- touched_files: every file you expect this ticket to change or add, as paths relative to the project "
+            "root. Be complete; this list decides which tickets can be done side by side."
+            + notes.plan_rule(profile) + "\n"
+            "- kind: code (program logic), config (settings and build files), data (assets and data files changed "
+            "through an editor or tool), docs, tests (only tests or checks), or gemengd when no single kind covers "
+            "most of the work.\n"
+            "- size: klein (one place, a few lines), middel (a few files, one coherent change) or groot (many files, "
+            "or better split into several tickets).\n"
+            "- assumptions: only choices you made yourself where the ticket leaves room and the outcome would differ "
+            "for the owner; empty is normal.\n"
+            "- note: one sentence on anything the planner should know, for example that the ticket should be "
+            "split or that it changes behaviour an existing test describes."
+            + checks_rule(profile, "checks"))
+
+
+def intake_prompt(profile: dict, ticket: dict, last: bool) -> str:
+    """De eerste ronde: de intake leest het ticket en de code, en vraagt alleen wat ze niet zelf kan beslissen."""
     # Wat de eigenaar bij het ticket gaf (schermafbeeldingen, een log) en de dossiers van zijn tags: de intake
     # krijgt ze net als de run te lezen, anders vraagt ze naar iets dat er al ligt.
     background = knowledge.session_rule(profile, ticket)
-    prompt = (
+    listing = ticket_listing(profile, ticket, force=True)
+    settled = []
+    if ticket["after"]:
+        settled.append(f"This ticket comes after {', '.join(ticket['after'])}: those are built first, so their work "
+                       "may not be in the code yet. Take what their goals say they deliver as given (ticket_summary or "
+                       "get_ticket when you need the detail) and do not ask about it.")
+    if ticket["epic"]:
+        settled.append(f"This ticket belongs to epic {ticket['epic']}. The owner already discussed that work with the "
+                       f"planner: get_epic(\"{ticket['epic']}\") has the conversation under 'Vragen en antwoorden'. Look "
+                       "there before you ask something the plan may have settled.")
+    return (
         "Read this ticket and the code it touches. Do not change anything.\n"
         f"<ticket id=\"{ticket['id']}\">\n{ticket['body']}\n</ticket>\n\n"
         + (f"{background}\n\n" if background else "")
+        + (f"{listing}\n\n" if listing else "")
+        + ("\n".join(settled) + "\n\n" if settled else "")
         + "List the questions you would need answered before building this: only things that are missing, "
-        "ambiguous or contradictory and that you cannot settle by reading the code. Engineering choices you can "
-        "make yourself are not questions. No questions is a good answer. Write the questions in the language of "
-        "the ticket.\n\n"
-        "Also report what you found, so the work can be planned before anything is built:\n"
-        "- touched_files: every file you expect this ticket to change or add, as paths relative to the project "
-        "root. Be complete; this list decides which tickets can be done side by side."
-        + notes.plan_rule(profile) + "\n"
-        "- kind: code (program logic), config (settings and build files), data (assets and data files changed "
-        "through an editor or tool), docs, tests (only tests or checks), or gemengd when no single kind covers "
-        "most of the work.\n"
-        "- size: klein (one place, a few lines), middel (a few files, one coherent change) or groot (many files, "
-        "or better split into several tickets).\n"
-        "- note: one sentence on anything the planner should know, for example that the ticket should be "
-        "split or that it changes behaviour an existing test describes."
-        + checks_rule(profile, "checks"))
-    res = call_claude(prompt, profile["root"], profile, outdir, "intake", model or step["model"], "medium",
-                      INTAKE_SCHEMA, tools=["Read", "Glob", "Grep"], dirs=knowledge.session_dirs(profile, ticket))
-    answer, use = structured(res), usage_of(res)
-    ledger("tickets.csv", RUN_COLUMNS, {"time": stamp(), "project": profile["name"], "ticket": ticket["id"],
-                                        "attempt": 0, "round": 0, "model": model or step["model"],
-                                        "effort": "medium", "agent_status": "intake", **use})
+        "ambiguous or contradictory, that you cannot settle by reading the code, and that the owner has not settled "
+        "already (in this ticket under 'Antwoorden van de eigenaar', in its epic, or in an earlier ticket). "
+        "Engineering choices you can make yourself are not questions. Ask only what would change what gets built; "
+        "no questions is a good answer. Write the questions in the language of the ticket.\n"
+        + (f"{INTAKE_LAST}\n" if last else "") + "\n"
+        + intake_report_rules(profile))
+
+
+def intake_followup(profile: dict, ticket: dict, last: bool) -> str:
+    """Een volgende ronde in dezelfde sessie: de eigenaar antwoordde (of paste het ticket aan)."""
+    return (
+        "The owner answered your questions or changed the ticket. It now reads:\n"
+        f"<ticket id=\"{ticket['id']}\">\n{ticket['body']}\n</ticket>\n\n"
+        "Report again in the same form, as you see it now. Ask only what is still unsettled: a question the answers "
+        "raise, or one that is still missing. Do not repeat a question that is still under 'Open vragen'; it waits "
+        "for the owner. No questions is a good answer.\n"
+        + (f"{INTAKE_LAST}\n" if last else "") + "\n"
+        + intake_report_rules(profile))
+
+
+def intake(profile: dict, ticket_path: str, model: str | None = None, effort: str | None = None) -> int:
+    """Eén intakeronde: een sessie die alleen mag lezen vult soort, omvang, controles en bestanden in en zet haar
+    vragen in het ticket. Na een eerdere ronde die lukte gaat dezelfde sessie verder (de eigenaar antwoordde), tot
+    'rounds' uit het profiel; in de laatste ronde vraagt ze niets meer en noemt ze haar keuzes. Daarna staat
+    'intake: gedaan' in de kop. Uitkomst: 0 gelukt, 1 mislukt, 2 er loopt al een intake van dit ticket."""
+    ticket = parse_ticket(ticket_path)
+    name, tid, cfg = profile["name"], ticket["id"], intake_config(profile)
+    if work.intake_running(name, tid):
+        print(f"De intake van {tid} loopt al.")
+        return 2
+    model, effort = model or cfg["model"], effort or cfg["effort"]
+    before = work.intake_state(name, tid, ok=True)
+    resume = str(before.get("session") or "")
+    round_nr = int(before.get("round") or 0) + 1 if resume else 1
+    last = round_nr >= cfg["rounds"]
+    outdir = RUNS / name / tid / f"intake-{stamp()}"
+    outdir.mkdir(parents=True, exist_ok=True)
+    state = {"status": "bezig", "pid": os.getpid(), "round": round_nr, "model": model, "effort": effort,
+             "begin": time.time(), "resume": resume}
+    save_state(outdir, state)
+    root, dirs = profile["root"], knowledge.session_dirs(profile, ticket)
+
+    def ask(prompt: str, tag: str, again: str = "") -> tuple[dict, dict]:
+        res = call_claude(prompt, root, profile, outdir, tag, model, effort, INTAKE_SCHEMA, resume=again or None,
+                          tools=["Read", "Glob", "Grep"], dirs=dirs, lookup="intake")
+        use = usage_of(res)
+        ledger("tickets.csv", RUN_COLUMNS, {"time": stamp(), "project": name, "ticket": tid, "attempt": 0,
+                                            "round": round_nr, "model": model, "effort": effort,
+                                            "agent_status": "intake", **use})
+        return res, use
+
+    res, use = ask(intake_followup(profile, ticket, last) if resume else intake_prompt(profile, ticket, last),
+                   "intake", resume)
+    answer, cost = structured(res), use["cost_usd"]
+    if resume and answer.get("questions") is None and not res.get("limit") and not res.get("auth"):
+        # De oude sessie is niet voort te zetten (opgeruimd, of een andere computer): dan een verse sessie, die
+        # de antwoorden van de eigenaar in het ticket leest.
+        print("De vorige sessie van de intake is niet voort te zetten; een nieuwe sessie leest het ticket.")
+        res, use = ask(intake_prompt(profile, ticket, last), "intakeb")
+        answer, cost = structured(res), round(cost + use["cost_usd"], 4)
     questions, files = answer.get("questions"), answer.get("touched_files") or []
     if questions is None:
-        print(f"De intake is mislukt: {answer.get('summary')}")
+        reason = str(answer.get("summary") or res.get("result") or "geen antwoord")[:600]
+        state.update(status="mislukt", reason=reason, cost=cost, session=use.get("session") or "")
+        save_state(outdir, state)
+        print(f"De intake is mislukt: {reason}")
         return 1
+    ticket = parse_ticket(ticket_path)                   # de eigenaar kan het bestand intussen hebben aangepast
     lines = Path(ticket_path).read_text(encoding="utf-8").rstrip().splitlines()
 
     def heading(title: str):
@@ -1566,7 +1688,7 @@ def intake(profile: dict, ticket_path: str, model: str | None = None) -> int:
     checks = list(dict.fromkeys(ticket["checks"] + [str(c).strip() for c in answer.get("checks") or []
                                                     if str(c).strip()]))
     checks = ", ".join(check_names(checks) or ([NONE] if checks else []))   # 'geen' alleen zonder namen
-    for key, value in (("soort", kind), ("omvang", size), ("controles", checks)):
+    for key, value in (("soort", kind), ("omvang", size), ("controles", checks), ("intake", INTAKE_DONE)):
         if not value:
             continue
         at = next((i for i, line in enumerate(lines) if re.match(rf"{key}\s*:", line)), None)
@@ -1584,14 +1706,28 @@ def intake(profile: dict, ticket_path: str, model: str | None = None) -> int:
             at = heading("open vragen")
             at = len(lines) if at is None else at
             lines[at:at] = ["## Geraakte bestanden", *proposal, ""]
+    # Een vraag die er nog staat (de eigenaar beantwoordde hem nog niet) komt er niet twee keer in, en een vraag die
+    # de eigenaar al beantwoordde (onder 'Antwoorden van de eigenaar') komt niet terug.
+    known = {re.sub(r"^[-*]\s+", "", q).strip().lower() for q in open_questions(ticket)}
+    known |= {m.strip().lower() for m in re.findall(r"(?m)^- Vraag: (.+)$",
+                                                    ticket["sections"].get("antwoorden van de eigenaar", ""))}
+    questions = [str(q).strip() for q in questions if str(q).strip() and str(q).strip().lower() not in known]
     if questions:
         at = heading("open vragen")
         if at is None:
             lines += ["", "## Open vragen"]
             at = len(lines) - 1
         lines[at + 1:at + 1] = [f"- {q}" for q in questions]
-    Path(ticket_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Intake klaar (${use['cost_usd']}): {len(questions)} vragen in {ticket_path}")
+    text = "\n".join(lines) + "\n"
+    assumptions = [str(a).strip() for a in answer.get("assumptions") or [] if str(a).strip()]
+    if assumptions:
+        text = work.set_section(text, "Aannames van de intake",
+                                "\n".join(f"- (ronde {round_nr}) {a}" for a in assumptions), append=True)
+    Path(ticket_path).write_text(text, encoding="utf-8", newline="\n")
+    state.update(status="klaar", session=use.get("session") or "", cost=cost, questions=questions,
+                 assumptions=assumptions, kind=kind, size=size, files=files, note=answer.get("note", ""), end=stamp())
+    save_state(outdir, state)
+    print(f"Intake ronde {round_nr} klaar (${cost}): {len(questions)} vragen in {ticket_path}")
     print(f"  soort: {kind or 'onbekend'}, omvang: {size or 'onbekend'}"
           + (f"; {answer['note']}" if answer.get("note") else ""))
     if checks:
@@ -1601,9 +1737,128 @@ def intake(profile: dict, ticket_path: str, model: str | None = None) -> int:
           + (f"  (door de intake toegevoegd: {', '.join(files)})" if files else ""))
     for q in questions:
         print(f"  - {q}")
-    if questions:
-        print("Beantwoord ze op de pagina van het ticket (of verwerk ze zelf in het bestand, maak 'Open vragen' "
-              "leeg en zet status op 'klaar').")
-    elif open_questions(parse_ticket(ticket_path)):
-        print("Er staan nog oudere open vragen in het ticket.")
+    for a in assumptions:
+        print(f"  aanname: {a}")
+    if open_questions(after):
+        print("Beantwoord de vragen op de pagina van het ticket: daarna keur je het goed, of laat je de intake nog een "
+              "ronde doen. Zonder de pagina: verwerk ze zelf in het bestand, maak 'Open vragen' leeg en zet status "
+              "op 'klaar'.")
+    else:
+        print("Geen open vragen: keur het ticket goed (status klaar) op de pagina of in het bestand.")
     return 0
+
+
+# --- de intakes op de achtergrond ----------------------------------------------------------------------------------
+
+def intakes_due(profile: dict) -> list[dict]:
+    """De tickets waarvan de intake nu kan beginnen: nodig, met doel en acceptatie, niet al bezig, en niet net mislukt
+    zonder dat het ticket daarna veranderde (anders zou elke nieuwe start een sessie kosten voor niets)."""
+    found = []
+    for ticket in work.tickets(profile["name"]):
+        if not intake_ready(ticket) or work.intake_running(profile["name"], ticket["id"]):
+            continue
+        last = work.intake_state(profile["name"], ticket["id"])
+        if last.get("status") == "mislukt" and ticket["path"].stat().st_mtime <= float(last.get("begin") or 0):
+            continue
+        found.append(ticket)
+    return found
+
+
+def _take_intake_lock(path: Path) -> bool:
+    """Het slot van de intakes op de achtergrond: één proces per project. Een slot van een proces dat weg is, telt
+    niet meer."""
+    for _ in range(3):
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(json.dumps({"pid": os.getpid(), "begin": stamp()}))
+            return True
+        except FileExistsError:
+            try:
+                pid = int(json.loads(path.read_text(encoding="utf-8")).get("pid") or 0)
+            except (OSError, ValueError, TypeError):
+                pid = 0
+            if pid and (pid == os.getpid() or work.alive(pid)):
+                return pid == os.getpid()
+            path.unlink(missing_ok=True)
+    return False
+
+
+def _drop_intake_lock(path: Path) -> None:
+    try:
+        if int(json.loads(path.read_text(encoding="utf-8")).get("pid") or 0) == os.getpid():
+            path.unlink()
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def intake_all(profile: dict) -> int:
+    """Doet de intake van elk ticket dat erop wacht, 'parallel' tegelijk, elk in een eigen proces (dan toont de pagina
+    per ticket dat zijn intake loopt). Wat er intussen bij komt, gaat mee. Stopt als er niets meer wacht."""
+    name, cfg = profile["name"], intake_config(profile)
+    lock = RUNS / name / INTAKE_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if not _take_intake_lock(lock):
+        print(f"De intakes van {name} lopen al op de achtergrond; wat erbij komt, nemen ze mee.")
+        return 0
+    jobs = os.environ.get("HARNESS_JOBS")
+    running: dict = {}
+    tried: set = set()                                 # (ticket, tijd van het bestand): elk ticket één keer per versie
+    try:
+        while True:
+            for tid, (proc, handle) in list(running.items()):
+                if proc.poll() is not None:
+                    if handle:
+                        handle.close()
+                    print(f"{tid}: intake {'klaar' if proc.returncode == 0 else 'mislukt'} ({stamp()})", flush=True)
+                    del running[tid]
+            due = [t for t in intakes_due(profile) if t["id"] not in running
+                   and (t["id"], t["path"].stat().st_mtime) not in tried]
+            for ticket in due[:max(0, cfg["parallel"] - len(running))]:
+                tried.add((ticket["id"], ticket["path"].stat().st_mtime))
+                handle = None
+                if jobs and Path(jobs).is_dir():
+                    handle = (Path(jobs) / f"{stamp()}-intake-{ticket['id']}.log").open("w", encoding="utf-8")
+                rel = ticket["path"].relative_to(HOME).as_posix() if ticket["path"].is_relative_to(HOME) \
+                    else str(ticket["path"])
+                proc = subprocess.Popen([sys.executable, str(HARNESS / "harness.py"), "intake", "--project", name, rel],
+                                        cwd=HOME, stdout=handle or None, stderr=subprocess.STDOUT if handle else None,
+                                        stdin=subprocess.DEVNULL)
+                running[ticket["id"]] = (proc, handle)
+                print(f"{ticket['id']}: intake gestart ({stamp()})", flush=True)
+            if not running:
+                _drop_intake_lock(lock)
+                again = [t for t in intakes_due(profile) if (t["id"], t["path"].stat().st_mtime) not in tried]
+                if again and _take_intake_lock(lock):
+                    continue                           # er kwam net iets bij nadat de laatste klaar was
+                return 0
+            time.sleep(1)
+    finally:
+        _drop_intake_lock(lock)
+
+
+def intakes_active(project: str) -> bool:
+    """Of de intakes van dit project nu op de achtergrond lopen (intake_all): een wachtend ticket komt dan vanzelf."""
+    try:
+        held = int(json.loads((RUNS / project / INTAKE_LOCK).read_text(encoding="utf-8")).get("pid") or 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    return bool(held) and work.alive(held)
+
+
+def start_intakes(profile: dict) -> str:
+    """Start intake_all op de achtergrond, los van dit proces. Leeg als dat gebeurde; anders wat er in plaats daarvan
+    is (de intakes lopen al, of er wacht geen ticket dat kan beginnen)."""
+    name = profile["name"]
+    if not intakes_due(profile):
+        return "start niet: geen ticket met een doel en acceptatie wacht erop"
+    if intakes_active(name):
+        return "loopt al op de achtergrond en neemt de nieuwe tickets mee"
+    folder = RUNS / name / "_jobs"
+    folder.mkdir(parents=True, exist_ok=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    with (folder / f"{stamp()}-intake-alle.log").open("w", encoding="utf-8") as handle:
+        subprocess.Popen([sys.executable, str(HARNESS / "harness.py"), "intake", "--project", name, "--pending"],
+                         cwd=HOME, stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         creationflags=flags, start_new_session=sys.platform != "win32",
+                         env={**os.environ, "HARNESS_JOBS": str(folder)})
+    return ""

@@ -120,12 +120,15 @@ python harness/harness.py costs  --project myproject
 ```
 
 1. `new` makes a ticket from the template. Fill in the goal and the acceptance.
-2. `intake` is optional: a session that may only read puts its questions under *Open vragen* (open
-   questions).
+2. `intake` is required for every new ticket (`intake: nodig` in its header): a session that may only read
+   fills in what kind of task it is and puts the questions it cannot settle itself under *Open vragen* (open
+   questions). A ticket made on the page, by the planner or from a proposal in *Ask* gets its intake by itself;
+   after `new` you start it once the goal and acceptance are there. See *The intake is required*.
 3. Answer the questions on the ticket's page (`ui`): the answers go under *Antwoorden van de eigenaar*
-   (answers from the owner), the questions leave *Open vragen* and the status can go straight to `klaar`
-   (ready). Without the page: work the answers into the ticket yourself, empty *Open vragen* and set
-   `status: klaar`. `run` refuses a ticket that is not ready.
+   (answers from the owner) and the questions leave *Open vragen*. Then you approve the ticket (status
+   `klaar`, ready), or let the intake do another round with your answers. Without the page: work the answers
+   into the ticket yourself, empty *Open vragen* and set `status: klaar`. `run` refuses a ticket that is not
+   ready, and one whose intake is still due.
 4. `run` starts one session with the model of the first rung. After that the harness runs the gate itself.
 
 Outcomes of `run`:
@@ -263,6 +266,8 @@ The most important fields in `projects/<name>.json`; the defaults are at the top
 | `allowed_tools` | what an unattended session may run; everything else is refused. The prompt of a ticket session names the git commands that are listed here (see *Command rules*) |
 | `command_hint` | an extra line for this project in the block *Commands in this run* of a ticket session; the test set does not get it (see *Command rules*) |
 | `pack` | a context pack per ticket in the prompt of a ticket session: what earlier tickets decided and built; `true` or `{"chars": 8000, "tickets": 3, "docs": ["docs/*.md"]}`, off without this line (see *A context pack per ticket*) |
+| `lookup` | the list of the project's tickets in the prompt of a ticket session, and three read-only tools to look up more; `true` or `{"chars": 4000}`, off without this line. With it the context pack leaves out its decision rows and stage lines (see *The intake is required, and the ticket list*) |
+| `intake` | the intake every new ticket gets: `model` (default sonnet), `effort` (medium), `parallel` (how many run at once, 3), `rounds` (rounds with the owner at most, 3); name only what differs |
 | `builtin_tools` | restricts the built-in toolset; saves fixed tokens per turn |
 | `strict_mcp`, `mcp_config` | load only the named MCP servers |
 | `gate`, `protected`, `append_only` | the gate. An empty `gate` lets every ticket pass without a check (see *Research, step 3*); the setup proposes a gate (see *Research, step 4*) |
@@ -533,7 +538,8 @@ python harness/harness.py commits --project myproject
   ticket and the code and puts in the ticket: `soort` (kind: code, config, data, docs, tests or gemengd (mixed)),
   `omvang` (size: klein, middel or groot; small, medium or large), the files the ticket did not name yet
   (followed by "voorstel van de intake", proposal of the intake) and its questions under *Open vragen* (open
-  questions). The order then takes those files into account.
+  questions). The order then takes those files into account. Since 28 November 2026 every new ticket gets it
+  before it may run, by itself; see *The intake is required, and the ticket list*.
 - The planner fills in `soort`, `omvang` and the files right away for the tickets it writes.
 - It remains a prediction. That is why, after every run, the harness compares what was really changed with the
   list in the ticket. If the run changed a file that was not listed, that is in the output, in
@@ -2858,6 +2864,11 @@ documents part 6 may point to, as patterns within the project folder.
 A project without `notes` also gets a block: of each ticket from part 1 then the start of the summary with which
 its session ended, without the parts about decisions.
 
+With `lookup` in the profile (since 28 November 2026) the block is smaller: parts 3 and 4 (the decisions) and
+part 5 (the tickets of the stage) are left out, because the session then gets the list of tickets in its prompt
+and can look a decision up itself. The block says so in its first paragraph. See *The intake is required, and
+the ticket list*.
+
 ### The look back at the recorded runs
 
 Recalculated on eleven recorded tickets of one project. The choices were made while the last of them was still
@@ -3251,3 +3262,111 @@ page on port 8799, with real Sonnet sessions ($0.21 together) and, after removin
 New: `harness/ask.py` and `harness/lookup.py`. Changed: `harness/run.py` (`call_claude`: cap and time limit only
 if they have a value), `harness/harness.py` (command `ask`), `harness/common.py` (default `ask`),
 `harness/ui.py` (page `/vraag`, `/vraag/ticket`, the links, the menu) and this README.
+
+## The intake is required, and the ticket list
+
+Since 28 November 2026. Two changes with one aim: a session gets what it needs and no more, and the owner
+answers questions before a ticket runs instead of while it runs.
+
+### The intake before every new ticket
+
+The intake (see *Previewing what kind of task it is*) was optional, so the file and check lists that the order
+and the selective gate rely on were only filled in when someone ran it. Now every new ticket has
+`intake: nodig` (needed) in its header, from the template and from the planner, and it may not run until its
+intake has been done. Tickets from before have no such line and stay as they were.
+
+- **It starts by itself.** When the planner writes tickets, when you save a ticket on the page, and when you
+  turn a proposal from *Ask* into a ticket, the harness starts `intake --pending` in the background. That runs
+  the intake of every ticket that waits for one and has a goal and acceptance, `parallel` at a time (3 by
+  default), each in a process of its own, and picks up tickets that are added meanwhile. After `new` on the
+  command line you start it yourself (`intake`, or *Start the intake* on the ticket's page), because the ticket
+  is still empty then.
+- **It asks only what it must.** The prompt says that engineering choices are not questions and that no
+  questions is a good answer. It gets the list of the project's tickets, is told that tickets in `na` are built
+  first (so it does not ask about what they will deliver), and that the owner's conversation with the planner is
+  in the epic. It can look those up with the tools `get_epic`, `ticket_summary`, `get_ticket` and
+  `list_tickets` (see below). A question you already answered, or one that is still open, is not added again.
+- **Rounds.** You answer on the ticket's page and choose:
+  - *Answer and approve*: the answers go into the ticket and, once no question is open, the status becomes
+    `klaar`.
+  - *Answer and check again*: the same intake session (`--resume`) reads the ticket with your answers and
+    asks only what is still open, or what your answers raise.
+
+  At most `rounds` rounds (3 by default). In the last one the intake asks nothing more: it decides the rest
+  itself and writes those choices under *Aannames van de intake* (assumptions of the intake) in the ticket. If
+  the old session cannot be resumed, a fresh one reads the ticket.
+- **Model.** `intake` in the profile: by default Sonnet, effort medium. Every intake is a line in
+  `runs/tickets.csv` with `agent_status` `intake` and the round.
+- **When it fails** (no answer, limit, sign-in), the ticket stays `intake: nodig` and the page says why, with
+  *Run the intake again*. A failed intake is not retried by itself until the ticket file changes, so a broken
+  intake does not cost a session at every new ticket.
+- Every round has its own log folder `runs/<project>/<ticket>/intake-<time>/` with `state.json` (round,
+  session, questions, assumptions, cost) and `lookup.jsonl` (each tool call).
+
+```
+python harness/harness.py intake --project myproject tickets/myproject/T-012.md   (one round; continues the last session)
+python harness/harness.py intake --project myproject --pending                     (every ticket that waits for one)
+```
+
+On the page:
+
+- A ticket shows *The intake starts in a moment*, *The intake is reading the ticket and the code*, *The intake
+  asks* (with the two buttons), *Ready to approve* (with *Approve*), or *The intake failed*.
+- *Needs you* lists a ticket whose intake asks something, and a ticket that only needs approval. Tickets of one
+  stage that only need approval share one row with *Approve N tickets*; the same button is on the epic's page
+  next to the stage.
+- An intake may run next to a plan, a ticket run and other intakes: it only reads.
+
+### The ticket list and the lookup tools in a ticket session
+
+With `lookup` in the profile a ticket session gets, after the context pack, the other tickets of the project, one
+line each in the form `list_tickets` gives (`id [state] title (epic, stage, after, tags)`), as they stood when
+the session started. A call it would make every time anyway is then already done, and the prompt is cached after
+the first request. Above `chars` characters (4000 by default) the list holds the tickets of its own epic and one
+line per other epic.
+
+For what it needs only sometimes, the session gets three read-only tools of the server `harness` (`lookup.py` at
+level `session`):
+
+| Tool | What it returns |
+| --- | --- |
+| `ticket_summary(id)` | what a finished ticket decided and built: its decisions, the start of its progress notes, its lessons, what it did not check, the files it changed and its commit. Short by default; `full=true` gives its whole notes. Of a ticket that is not finished only the state and the goal: half work of another session stays out |
+| `get_ticket(id)` | one ticket in full, with its state and runs |
+| `list_tickets(tag, epic, state, text)` | the tickets that match, one line each; `tag` is new |
+
+The intake has the same three plus `get_epic`. Logs of runs, the README and the other project tools are left out on
+purpose: their descriptions alone would take room in every session. The tools run in a process of the harness,
+outside the read bans of the session; they only read and never return logs of the test set. Each call is in
+`lookup.jsonl` of the run, with the session label (`a1r0`), so it can be measured later which tools sessions use.
+
+The context pack then leaves out the decision rows (the part sessions seldom used) and the lines of the stage
+(they are in the list); what earlier tickets this ticket builds on wrote stays in it.
+
+Without `lookup` nothing changes for a ticket session: prompt, settings and command line are as before.
+
+### What it does not do
+
+- It does not decide which model a ticket gets, and it does not set a ticket to `klaar`: approving stays yours.
+- It does not check whether a ticket was changed after its intake; run another round yourself if you rewrote it.
+- `lookup` is off for existing projects until you add it to their profile.
+- Whether sessions use the tools, and what the smaller pack does to cost and quality, has not been measured.
+
+### Tested
+
+On 28 November 2026 in a separate copy of the harness with a stand-in `claude` that logs every call and talks
+to the MCP server itself (no real session, no tokens): a test script with 77 checks, good twice. The planner
+writing an epic with three tickets, their intakes starting in the background (two at a time), questions,
+files, kind and size in the tickets; the tools at level `intake` and `session` (and `run_log` and `get_epic`
+refused where they do not belong); the ticket list, the remark about `na` and the epic in the prompt; a failed
+intake that is not retried until asked; *Answer and check again* resuming the same session in round 2 of 2 with
+the last-round rule, without repeating an answered question, with an assumption written; *Answer and approve*;
+approving a stage at once; `run` refusing a ticket whose intake is due; a ticket session with `lookup` (list,
+smaller pack, tool calls logged with the session label); and without `lookup` no list and no MCP server on the
+command line. The page in the built-in browser on port 8799: saving a ticket, the intake running and asking,
+two answer buttons, a second round, *Needs you*, *Approve* in a row.
+
+With the real profiles, tickets and runs (read-only): all 318 prompts of the 53 existing tickets (with
+questions, auto mode and the test set's text, each with and without committing) byte for byte the same as
+before, and 171 pages (every ticket in three tabs, every epic, *Needs you*) built without an error.
+
+Not tested: a real session as intake or with the tools, on a real project.

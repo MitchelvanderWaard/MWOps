@@ -26,8 +26,8 @@ from pathlib import Path
 import knowledge
 import notes
 import work
-from common import HOME, RUNS, ledger, read_ledger, stamp
-from run import RUN_COLUMNS, call_claude, checks_rule, questions_of, structured, usage_of
+from common import HOME, INTAKE_DUE, RUNS, ledger, read_ledger, stamp
+from run import RUN_COLUMNS, call_claude, checks_rule, questions_of, start_intakes, structured, usage_of
 from gate import NONE, check_names, protected_labels
 
 WEB = ["WebSearch", "WebFetch"]
@@ -438,7 +438,7 @@ def write_plan(profile: dict, epic_id: str, request: str, plan: dict, outdir: Pa
             f"stadium: {stage if stage else ''}".rstrip(), f"na: {', '.join(after)}",
             f"soort: {task.get('soort', '')}", f"omvang: {task.get('omvang', '')}", "model:",
             f"controles: {_checks(task.get('controles'))}".rstrip(),
-            "status: concept", f"mag_wijzigen: {', '.join(task.get('mag_wijzigen') or [])}", "---", "",
+            "status: concept", f"intake: {INTAKE_DUE}", f"mag_wijzigen: {', '.join(task.get('mag_wijzigen') or [])}", "---", "",
             "## Doel", str(task.get("doel", "")).strip(), "",
             "## Acceptatie", _lines(task.get("acceptatie")), "",
             "## Geraakte bestanden", "\n".join(f"- `{p}`" for p in task.get("bestanden") or []), "",
@@ -506,8 +506,11 @@ def finish(profile: dict, epic_id: str, request: str, answer: dict, outdir: Path
     if stage_text:
         print(f"Stadia van {epic_id}:\n{stage_text}\n")
     print(work.schedule_text(profile, items, states, ids, known))
-    print("\nLees de tickets na, pas ze aan waar nodig en zet ze op klaar. De volgorde hierboven gaat ervan uit "
-          "dat ze allemaal op klaar staan.")
+    # Elk nieuw ticket krijgt meteen zijn intake (op de achtergrond; die lezen alleen en lopen naast elkaar).
+    said = start_intakes(profile)
+    print("\nDe intake van de nieuwe tickets " + (said or "is gestart op de achtergrond") + ". Beantwoord daarna wat "
+          "ze vragen en keur de tickets goed (status klaar). De volgorde hierboven gaat ervan uit dat ze allemaal op "
+          "klaar staan.")
     return 0
 
 

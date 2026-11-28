@@ -2,6 +2,7 @@
 
   python harness/harness.py new      --project demo T-001 "Korte titel"
   python harness/harness.py intake   --project demo tickets/demo/T-001.md
+  python harness/harness.py intake   --project demo --pending      (elk ticket dat op zijn intake wacht)
   python harness/harness.py run      --project demo tickets/demo/T-001.md
   python harness/harness.py gate     --project demo
   python harness/harness.py selftest --project demo
@@ -157,6 +158,8 @@ def cmd_new(args, profile) -> int:
     text = (HOME / "tickets" / "TEMPLATE.md").read_text(encoding="utf-8")
     target.write_text(text.replace("T-000", args.id).replace("Korte titel", args.title), encoding="utf-8")
     print(f"Nieuw ticket: {target}")
+    print("Vul het doel en de acceptatie in en start dan de intake (verplicht voordat het ticket mag lopen):\n"
+          f"  python harness/harness.py intake --project {profile['name']} {target.relative_to(HOME).as_posix()}")
     return 0
 
 
@@ -566,9 +569,12 @@ def main() -> int:
     p = add("new", help="nieuw ticket uit het sjabloon")
     p.add_argument("id")
     p.add_argument("title")
-    p = add("intake", help="één vragenronde vooraf (alleen lezen)")
-    p.add_argument("ticket")
+    p = add("intake", help="een intakeronde (alleen lezen); na een eerdere ronde gaat dezelfde sessie verder")
+    p.add_argument("ticket", nargs="?", default="")
     p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("--pending", action="store_true",
+                   help="de intake van elk ticket dat erop wacht ('intake: nodig'), een paar tegelijk")
     p = add("run", help="ticket uitvoeren")
     p.add_argument("ticket")
     p.add_argument("--rung", type=int, help="begin op deze trede van de ladder (0 = eerste)")
@@ -772,7 +778,12 @@ def main() -> int:
     if args.command == "costs":
         return cmd_costs(args, profile)
     if args.command == "intake":
-        return run.intake(profile, args.ticket, args.model)
+        if args.pending:
+            return run.intake_all(profile)
+        if not args.ticket:
+            print("Geef een ticket, of --pending voor elk ticket dat op zijn intake wacht.")
+            return 2
+        return run.intake(profile, args.ticket, args.model, args.effort)
     if args.command == "run":
         ask = False if args.auto else (True if args.ask else None)
         code = run.run_ticket(profile, args.ticket, args.rung, args.force, args.dry_run, ask, model=args.model,

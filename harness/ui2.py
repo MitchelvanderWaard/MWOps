@@ -363,6 +363,58 @@ RANK = {"wacht op toestemming": 0, "wacht op antwoord": 1, "gezakt": 5, "geblokk
         "geslaagd": 7}
 
 
+def draft_kind(project: str, ticket: dict) -> str:
+    """Waar een concept staat met zijn intake en de goedkeuring: running (de intake loopt), failed (de laatste intake
+    mislukte), due (de intake moet nog), incomplete (eerst doel en acceptatie invullen), asks (er staan vragen open),
+    approve (alleen de goedkeuring ontbreekt), of leeg."""
+    if work.intake_running(project, ticket["id"]):
+        return "running"
+    if ui.run.intake_due(ticket):                      # ook als iemand de status al met de hand op klaar zette
+        if not ui.run.intake_ready(ticket):
+            return "incomplete"
+        failed = work.intake_state(project, ticket["id"]).get("status") == "mislukt"
+        # Lopen de intakes op de achtergrond al, dan is dit ticket aan de beurt zodra er plaats is (of net gestart).
+        fresh = not failed or ticket["path"].stat().st_mtime > float(work.intake_state(project, ticket["id"])
+                                                                      .get("begin") or 0)
+        if fresh and ui.run.intakes_active(project):
+            return "queued"
+        return "failed" if failed else "due"
+    if ticket["meta"].get("status", "").lower() == "klaar":
+        return ""
+    if ui.open_questions(ticket):
+        return "asks"
+    return "" if ui.other_problems(ticket) else "approve"
+
+
+def approve_stage(form: dict) -> str:
+    """Zet elk concept van een stadium (of van de tickets zonder stadium) op klaar waarbij de intake niets meer vraagt.
+    Geeft een foutmelding terug, of leeg."""
+    project, eid, stage = form.get("project", ""), form.get("epic", ""), form.get("stadium", "")
+    if project not in ui.projects() or not re.fullmatch(r"E-\d+", eid) or not re.fullmatch(r"\d{0,4}", stage):
+        return "This stage does not exist."
+    nr = int(stage or 0)
+    v = ui.view(project)
+    found = [t for t in v["items"] if t["epic"] == eid and t["stage"] == nr and v["states"].get(t["id"]) == "concept"
+             and draft_kind(project, t) == "approve"]
+    if not found:
+        return "No ticket of this stage waits only for approval."
+    errors = [f'{t["id"]}: {tr(e)}' for t in found for e in [ui.set_ready(t)] if e]
+    return "; ".join(errors)
+
+
+def intake_form(project: str, name: str, label: str, here: str = "") -> str:
+    return ('<form method="post" action="/intake"' + confirm("This starts a session that reads the ticket and the code. "
+                                                             "Go on?") + ">"
+            + ui.hidden(project=project, naam=name, **({"back": here} if here else {}))
+            + f'<button class="go">{esc(label)}</button></form>')
+
+
+def approve_all_form(project: str, eid: str, stage: int, count: int, here: str) -> str:
+    return ('<form method="post" action="/klaar-alle"' + confirm(f"Approve {count} tickets? After that they may run.")
+            + ">" + ui.hidden(project=project, epic=eid, stadium=str(stage), back=here)
+            + f'<button class="go">Approve {count} tickets</button></form>')
+
+
 def confirm(text: str) -> str:
     """Een onsubmit die eerst vraagt of het mag."""
     return f' onsubmit="return confirm({esc(json.dumps(text))})"'
@@ -423,13 +475,53 @@ def needs(views: dict, procs: list[dict], here: str = "/") -> list[dict]:
     out = []
     for project, v in views.items():
         repo = None
+        ready: dict = {}                               # (epic, stadium) -> concepten die alleen goedkeuring missen
         for ticket in v["items"]:
             tid, state = ticket["id"], v["states"][ticket["id"]]
+            if state == "concept":
+                kind, url = draft_kind(project, ticket), ui.ticket_url(project, ticket["path"].stem)
+                title = ticket["meta"].get("titel", "")
+                if kind in ("asks", "approve") and ticket["meta"].get("intake", "").strip().lower() != "gedaan":
+                    kind = ""                          # een concept van vóór de verplichte intake: zoals vroeger
+                if kind == "asks":
+                    count = len(ui.open_questions(ticket))
+                    out.append({"project": project, "ref": tid, "title": title, "url": url, "rank": 1, "extra": "",
+                                "pill": pill("Intake asks", "you"),
+                                "note": f"{count} open question{'s' if count != 1 else ''} before it can run",
+                                "actions": f'<a class="btn go" href="{esc(url)}">Answer</a>'})
+                elif kind == "failed":
+                    out.append({"project": project, "ref": tid, "title": title, "url": url, "rank": 5, "extra": "",
+                                "pill": pill("Intake failed", "bad"), "note": "the intake did not finish",
+                                "actions": intake_form(project, ticket["path"].stem, "Run it again", here)
+                                + f'<a class="btn" href="{esc(url)}">Details</a>'})
+                elif kind == "approve":
+                    ready.setdefault((ticket["epic"], ticket["stage"]), []).append(ticket)
+                continue
             if state not in NEEDS or ui.is_busy(project, tid, procs):
                 continue
             if repo is None:
                 repo = bool(work.is_repo(v["profile"]["root"]))
             out.append(ticket_item(project, v, ticket, state, here, repo))
+        # Concepten waarvan de intake klaar is en niets meer vraagt: één regel per stadium (met één knop voor
+        # allemaal), een los ticket op een eigen regel.
+        for (eid, nr), group in sorted(ready.items()):
+            if eid and len(group) > 1:
+                out.append({"project": project, "ref": f"{eid}" + (f" stage {nr}" if nr else ""), "rank": 3,
+                            "title": f"{len(group)} tickets ready to approve", "url": epic_url(project, eid),
+                            "pill": pill("Approve", "you"), "extra": "",
+                            "note": "the intake asks nothing more: " + ", ".join(t["id"] for t in group),
+                            "actions": approve_all_form(project, eid, nr, len(group), here)
+                            + f'<a class="btn" href="{esc(epic_url(project, eid))}">Details</a>'})
+                continue
+            for ticket in group:
+                url = ui.ticket_url(project, ticket["path"].stem)
+                out.append({"project": project, "ref": ticket["id"], "title": ticket["meta"].get("titel", ""),
+                            "url": url, "rank": 3, "pill": pill("Approve", "you"), "extra": "",
+                            "note": "the intake asks nothing more; approve it to let it run",
+                            "actions": '<form method="post" action="/klaar">'
+                            + ui.hidden(project=project, naam=ticket["path"].stem, back=here)
+                            + '<button class="go">Approve</button></form>'
+                            + f'<a class="btn" href="{esc(url)}">Details</a>'})
         known = {e["id"]: e for e in v["epics"]}
         plans = ui.RUNS / project / "_plan"
         planned = {d.name for d in plans.glob("E-*") if d.is_dir()} if plans.is_dir() else set()
@@ -911,16 +1003,31 @@ def answer_form(project: str, name: str, state: dict) -> str:
               '<button class="go">Send and continue</button></form>')
 
 
-def open_form(project: str, name: str, asked: list[str]) -> str:
-    """De open vragen in het ticket, elk met een vak voor het antwoord (zoals ui.open_questions_form)."""
+def intake_round(project: str, tid: str, profile: dict) -> tuple[int, int]:
+    """(de ronde die de intake het laatst deed, hoeveel rondes er hoogstens zijn); (0, n) zonder intake."""
+    return int(work.intake_state(project, tid, ok=True).get("round") or 0), ui.run.intake_config(profile)["rounds"]
+
+
+def open_form(project: str, name: str, asked: list[str], rounds: tuple[int, int] = (0, 0)) -> str:
+    """De open vragen in het ticket, elk met een vak voor het antwoord (zoals ui.open_questions_form). Daaronder twee
+    knoppen: de antwoorden bewaren en het ticket goedkeuren, of de intake nog een ronde laten doen met de antwoorden."""
     bare = [re.sub(r"^[-*]\s+", "", q) for q in asked]
     rows = "".join(f'<p class="sub">{ui.rich_inline(bare[i])}</p>'
                    f'<input type="hidden" name="vraag{i}" value="{esc(q)}">'
                    f'<textarea name="antwoord{i}" rows="3" aria-label="Answer to question {i + 1}"></textarea>'
                    for i, q in enumerate(asked))
+    done, most = rounds
+    again = ""
+    if done:
+        last = done + 1 >= most
+        where = f"in round {done + 1} of at most {most}" if done < most else "once more"
+        again = (f'<button name="opnieuw" value="1">Answer and check again</button>'
+                 f'<small>The intake reads your answers {where}'
+                 + (" and then asks nothing more: it decides the rest itself and notes it in the ticket" if last
+                    else " and asks only what is still open") + ".</small>")
     return ('<form method="post" action="/vragen">' + ui.hidden(project=project, naam=name) + rows
-            + '<label class="chk"><input type="checkbox" name="klaar" checked>Then set the status to ready if nothing '
-              'else holds it back</label><button class="go">Save the answers</button></form>')
+            + '<div class="line"><button class="go" name="klaar" value="1">Answer and approve</button>' + again
+            + "</div><p><small>Approve sets the ticket to ready once no question is left open.</small></p></form>")
 
 
 def commit_form(project: str, name: str, ticket: dict, info: dict, merge: bool, here: str) -> str:
@@ -963,19 +1070,45 @@ def ticket_band(project: str, v: dict, ticket: dict, state: str, busy: bool, her
     if wait:
         return band("", "Needs you", f'The session asks (round {esc(str(wait[1].get("asks", 1)))})',
                     answer_form(project, name, wait[1]))
+    kind = draft_kind(project, ticket) if state in ("concept", "klaar") else ""
+    if kind == "queued":
+        return band("plain", "Intake", "The intake starts in a moment",
+                    "<p><small>It runs in the background, a few at a time, and reads the ticket and the code. This "
+                    "page shows the result when it is done.</small></p>")
+    if kind == "running":
+        info = work.intake_state(project, tid)
+        return band("plain", "Intake", f'The intake is reading the ticket and the code (round {esc(str(info.get("round", 1)))})',
+                    "<p><small>It fills in the kind, size, checks and files, and asks only what it cannot settle "
+                    "itself. This page shows the result when it is done.</small></p>")
+    if kind in ("due", "failed"):
+        info = work.intake_state(project, tid)
+        said = (f'<p class="note">{esc(str(info.get("reason", ""))[:600])}</p>' if kind == "failed" else
+                "<p><small>Every new ticket gets an intake before it may run: a session that only reads goes through "
+                "the ticket and the code, fills in what kind of task it is, and asks only what it cannot settle "
+                "itself. It starts by itself when a ticket is created; this one has not had it yet.</small></p>")
+        return band("bad" if kind == "failed" else "", "Needs you",
+                    "The intake failed" if kind == "failed" else "The intake has not run yet",
+                    said + intake_form(project, name, "Run the intake again" if kind == "failed" else "Start the intake"))
     if problems:
         asked = ui.open_questions(ticket)
         rest = ui.other_problems({**ticket, "sections": {k: s for k, s in ticket["sections"].items() if k != "open vragen"}})
-        body = "<ul>" + "".join(f"<li>{esc(tr(p))}</li>" for p in problems) + "</ul>"
+        from_intake = bool(asked) and ticket["meta"].get("intake", "").strip().lower() == "gedaan"
+        # Vraagt de intake iets, dan zijn de vragen zelf het punt; de lijst van wat nog ontbreekt zegt dan niets nieuws.
+        body = "" if from_intake and not rest else \
+            "<ul>" + "".join(f"<li>{esc(tr(p))}</li>" for p in problems) + "</ul>"
         if asked:
-            body += open_form(project, name, asked)
-        if rest:
-            body += "<p><small>Fix the other points in the ticket file first; then it can be set to ready here.</small></p>"
+            body += open_form(project, name, asked, intake_round(project, tid, profile))
+        if kind == "incomplete":
+            body += ("<p><small>Fill in the goal and the acceptance in the ticket file; then start the intake here."
+                     "</small></p>")
+        elif rest:
+            body += "<p><small>Fix the other points in the ticket file first; then it can be approved here.</small></p>"
         elif not asked:
-            body += ('<form method="post" action="/klaar"' + confirm("Set the status to ready? After that the ticket "
-                                                                    "may run.") + ">"
-                     + ui.hidden(project=project, naam=name) + '<button class="go">Set to ready</button></form>')
-        return band("", "Needs you", "Not ready to run yet", body)
+            body += ('<form method="post" action="/klaar"' + confirm("Approve this ticket? After that it may run.")
+                     + ">" + ui.hidden(project=project, naam=name) + '<button class="go">Approve</button></form>')
+        title = ("The intake asks" if asked and ticket["meta"].get("intake", "").strip().lower() == "gedaan"
+                 else "Ready to approve" if not asked and not rest else "Not ready to run yet")
+        return band("", "Needs you", title, body)
     if state == work.LANDING:
         changed = work.last_changes(project, tid)[1]
         return band("", "Needs you", "Passed in its own work folder, not on the project branch yet",
@@ -1060,13 +1193,18 @@ def tab_status(project: str, v: dict, ticket: dict, state: str, busy: bool, fail
                        "<select ", '<select aria-label="Model" style="flex:1 1 240px;width:auto;margin:0" ', 1)
                    + "<button>Save</button></form></div>")
     out.append(files_html(project, name, tid, busy, failed))
-    if not busy and not work.waiting(project, tid) and state in ("concept", "klaar"):
+    if not busy and not work.waiting(project, tid) and state in ("concept", "klaar") \
+            and not work.intake_running(project, tid):
+        done = int(work.intake_state(project, tid, ok=True).get("round") or 0)
         out.append('<div class="sec"><span class="lab">Intake</span><p><small>A session that only reads goes through '
                    "the ticket and the code and notes in the ticket what kind of task it is, how large, which files "
-                   "it touches and which questions are open.</small></p>"
+                   "it touches and which questions are open"
+                   + (f". It did {done} round{'s' if done != 1 else ''} so far; another round continues the same "
+                      "session and reads what changed in the ticket" if done else "") + ".</small></p>"
                    '<form method="post" action="/intake"' + confirm("This starts a session that reads the project and "
                                                                     "completes the ticket. Go on?") + ">"
-                   + ui.hidden(project=project, naam=name) + "<button>Run the intake</button></form></div>")
+                   + ui.hidden(project=project, naam=name)
+                   + f"<button>{'Run another intake round' if done else 'Run the intake'}</button></form></div>")
     return "".join(out) or '<p class="empty">Nothing has run yet.</p>'
 
 
@@ -1330,6 +1468,12 @@ def epic_stages(project: str, eid: str, v: dict, found: list[dict], mine: list[d
         else:
             action = ""
         count = f'{s["af"]} of {len(s["tickets"])} done' if s["tickets"] else ""
+        waiting = [t for t in s["tickets"] if states.get(t["id"]) == "concept" and draft_kind(project, t) == "approve"]
+        if waiting:                                    # de intake vraagt bij deze concepten niets meer
+            action += approve_all_form(project, eid, s["nr"], len(waiting), here) if len(waiting) > 1 else (
+                '<form method="post" action="/klaar">' + ui.hidden(project=project, naam=waiting[0]["path"].stem,
+                                                                   back=here)
+                + f'<button class="go">Approve {esc(waiting[0]["id"])}</button></form>')
         test = (f'<details id="test-{esc(eid)}-{s["nr"]}"{" open" if s["stand"] == work.TEST else ""}>'
                 f'<summary>You test</summary>{esc(s["test"])}</details>' if s["test"] else "")
         out.append(f'<div class="st"><span class="lab">Stage {s["nr"]}</span><span class="ttl">{esc(s["titel"])}</span>'
@@ -2100,6 +2244,7 @@ REASONS = (
     (r"status is niet 'klaar'", "the status is not 'klaar' (ready)"),
     (r"sectie '(\w+)' is leeg", r"section '\1' is empty"),
     (r"er staan nog open vragen in", "it still has open questions"),
+    (r"de intake is nog niet gedaan", "the intake has not run yet"),
     (r"na stadium (\d+) \(nog open\)", r"after stage \1 (still open)"),
     (r"wacht op jouw test van stadium (\d+)", r"waits for your test of stage \1"),
     (r"stadium (\d+) is niet uitgewerkt en niet goedgekeurd", r"stage \1 is not planned and not approved"),
@@ -2216,6 +2361,14 @@ ERRORS = (
     (r"Dit ticket heeft nog andere punten die uitvoeren tegenhouden\.", "This ticket has other points that hold back running."),
     (r"De kop van het ticket heeft geen regel 'status:'\.", "The header of the ticket has no line 'status:'."),
     (r"Er loopt nu een sessie op dit ticket; wacht tot die klaar is\.", "A session is running on this ticket now; wait until it is done."),
+    (r"De intake van dit ticket loopt al\.", "The intake of this ticket is already running."),
+    (r"Vul eerst het doel en de acceptatie in; de intake leest wat het ticket moet worden\.",
+     "Fill in the goal and the acceptance first; the intake reads what the ticket is meant to become."),
+    (r"De antwoorden staan in het ticket, maar de intake ", "The answers are in the ticket, but the intake "),
+    (r"De intake start niet: geen ticket met een doel en acceptatie wacht erop\.",
+     "The intake did not start: no ticket with a goal and acceptance waits for it."),
+    (r"start niet: geen ticket met een doel en acceptatie wacht erop", "did not start: no ticket with a goal and "
+     "acceptance waits for it"),
     (r"Je vulde bij geen enkele vraag die nog open staat een antwoord in\.", "You answered none of the questions that are still open."),
     (r"Typ een bericht\.", "Type a message."),
     (r"Deze sessie wacht op je antwoord; gebruik het antwoordformulier\.", "This session waits for your answer; use the answer form."),
@@ -2505,6 +2658,11 @@ class Handler(ui.Handler):
             links = " · ".join(f'<a href="{esc(url)}">{label}</a>' for label, url in (
                 ("Back", self.ctx["back"]), ("Open the ticket", where)) if url)
             return self.page("Commit", f'<pre class="wrap">{esc(commit_words(text))}</pre><p>{links}</p>')
+        if post and path == "/klaar-alle":             # de concepten van een stadium die alleen goedkeuring missen
+            error = approve_stage(form)
+            if error:
+                return self.page("Not approved", f'<p class="bad">{esc(error)}</p>', 400)
+            return self.page("Approved", "", 303, location=self.ctx["back"] or "/")
         if post and path == "/limiet":                 # een verse stand van de gebruikslimiet, op de achtergrond
             limit_refresh()
             return self.page("Plan limits", "", 303, location=self.ctx["back"] or "/#limits")

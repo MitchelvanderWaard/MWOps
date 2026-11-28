@@ -44,6 +44,12 @@ DEFAULTS = {
     "secrets_allow": [],             # paden (patronen) die de controle op geheimen overslaat; alleen voor vondsten die niet kloppen
     "notes": None,                   # notities per ticket die de harness in gedeelde documenten zet (zie notes.py)
     "pack": None,                    # contextpakket per ticket in de prompt van de sessie (zie pack.py); None = uit
+    # De lijst van tickets in de prompt van een ticketsessie en de tools van lookup.py om meer op te halen (zie
+    # lookup_config). None = uit; dan blijven prompt en opdrachtregel van een ticketsessie zoals ze waren.
+    "lookup": None,
+    # De intake: verplicht voor tickets met 'intake: nodig' in de kop (zie run.intake). Model en effort van de sessie,
+    # hoeveel intakes tegelijk lopen (ze lezen alleen), hoeveel rondes met de eigenaar er hoogstens zijn.
+    "intake": {"model": "sonnet", "effort": "medium", "parallel": 3, "rounds": 3},
     "permission_mode": "acceptEdits",
     "allowed_tools": [],
     "builtin_tools": None,           # bijv. ["Read","Edit","Write","Glob","Grep","Bash"]; None = standaardset
@@ -163,11 +169,49 @@ def open_questions(ticket: dict) -> list[str]:
     return [l.strip() for l in lines if l.strip() and l.strip().lower() not in empty]
 
 
+INTAKE_DUE, INTAKE_DONE = "nodig", "gedaan"            # de waarden van 'intake:' in de kop van een ticket
+
+
+def intake_due(ticket: dict) -> bool:
+    """Of dit ticket nog een intakeronde moet hebben. Alleen tickets met 'intake: nodig' (het sjabloon en de planner
+    zetten dat bij een nieuw ticket); tickets van vóór de verplichte intake hebben de regel niet en blijven vrij."""
+    return ticket["meta"].get("intake", "").strip().lower() == INTAKE_DUE
+
+
+def intake_config(profile: dict) -> dict:
+    """'intake' uit het profiel, aangevuld met de standaard; een profiel hoeft alleen te noemen wat afwijkt."""
+    raw = profile.get("intake")
+    cfg = {**DEFAULTS["intake"], **(raw if isinstance(raw, dict) else {})}
+    try:
+        cfg["parallel"], cfg["rounds"] = max(1, int(cfg["parallel"])), max(1, int(cfg["rounds"]))
+    except (TypeError, ValueError):
+        cfg["parallel"], cfg["rounds"] = DEFAULTS["intake"]["parallel"], DEFAULTS["intake"]["rounds"]
+    return cfg
+
+
+def lookup_config(profile: dict) -> dict | None:
+    """'lookup' uit het profiel: de lijst van tickets in de prompt van een ticketsessie en de tools van lookup.py.
+    None als het profiel er niet om vraagt; 'true' geeft de standaard. chars: zoveel tekens mag de lijst hoogstens
+    zijn; is hij langer, dan staan alleen de tickets van de eigen epic er helemaal in en de andere epics op één regel."""
+    raw = profile.get("lookup")
+    if raw is True:
+        raw = {}
+    if not isinstance(raw, dict):
+        return None
+    try:
+        chars = max(500, int(raw.get("chars", 4000)))
+    except (TypeError, ValueError):
+        chars = 4000
+    return {"chars": chars}
+
+
 def ticket_problems(ticket: dict) -> list[str]:
     """Waarom een ticket nog niet uitgevoerd mag worden (leeg = klaar)."""
     problems = []
     if ticket["meta"].get("status", "").lower() != "klaar":
         problems.append("status is niet 'klaar'")
+    if intake_due(ticket):
+        problems.append("de intake is nog niet gedaan")
     for needed in ("doel", "acceptatie"):
         if not ticket["sections"].get(needed):
             problems.append(f"sectie '{needed}' is leeg")

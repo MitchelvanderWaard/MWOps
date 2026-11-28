@@ -60,8 +60,8 @@ import research
 import run
 import survey
 import work
-from common import (DEFAULTS, HOME, RUNS, listval, load_profile, open_questions, parse_ticket, read_ledger, stamp,
-                    ticket_problems)
+from common import (DEFAULTS, HOME, INTAKE_DUE, RUNS, listval, load_profile, open_questions, parse_ticket,
+                    read_ledger, stamp, ticket_problems)
 import gate
 import knowledge
 from gate import selects
@@ -614,9 +614,10 @@ def start_job(project: str, what: str, args: list[str]) -> tuple[str, Path | Non
     if not is_run:
         # Naast een ticketrun mag het (ook naast de poort die zijn sessie zelf draait), naast een ander plan, een
         # intake, een meting of een zelftest niet.
-        # Een onderzoek leest alleen en schrijft in kennis/: het mag naast een plan lopen, en een plan ernaast.
-        rest = [] if args[0] == "research" else \
-            [p for p in active if p not in runs and p["command"] not in ("gate", "research")]
+        # Een onderzoek leest alleen en schrijft in kennis/: het mag naast een plan lopen, en een plan ernaast. Een
+        # intake ook: die begint vanzelf bij elk nieuw ticket en mag een plan of een andere intake niet tegenhouden.
+        rest = [] if args[0] in ("research", "intake") else \
+            [p for p in active if p not in runs and p["command"] not in ("gate", "research", "intake")]
         if rest:
             return f"In {project} loopt al iets: {rest[0]['text']}. Wacht tot dat klaar is.", None
     elif work.separate(profile) and not held:
@@ -1752,9 +1753,17 @@ def do_intake(form: dict) -> tuple[str, str]:
     project, ticket = form.get("project", ""), find_ticket(form.get("project", ""), form.get("naam", ""))
     if not ticket:
         return "Dit ticket bestaat niet.", ""
-    rel = ticket["path"].relative_to(HOME).as_posix()
-    error, _ = start_job(project, f"intake-{ticket['id']}", ["intake", "--project", project, rel])
-    return error, ticket_url(project, ticket["path"].stem)
+    if work.intake_running(project, ticket["id"]):
+        return "De intake van dit ticket loopt al.", ""
+    if not ticket["sections"].get("doel") or not ticket["sections"].get("acceptatie"):
+        return "Vul eerst het doel en de acceptatie in; de intake leest wat het ticket moet worden.", ""
+    # Eén weg voor elke intake: het ticket wacht erop ('intake: nodig') en de intakes op de achtergrond nemen het op.
+    # Na een eerdere ronde gaat dezelfde sessie verder.
+    work.set_header(ticket["path"], "intake", INTAKE_DUE)
+    said = run.start_intakes(load_profile(project))
+    if said and not said.startswith("loopt al"):
+        return f"De intake {said}.", ""
+    return "", ticket_url(project, ticket["path"].stem)
 
 
 def do_answer(form: dict) -> tuple[str, str]:
@@ -3252,6 +3261,15 @@ def page_new(values: dict, error: str = "") -> str:
             f'<script type="application/json" id="keuzes">{blob}</script><script>{NEW_TICKET_JS}</script>')
 
 
+def start_intake_quietly(project: str) -> None:
+    """Na het aanmaken van een ticket: de intake begint vanzelf (als het doel en de acceptatie er staan). Lukt dat
+    niet, dan staat het ticket er toch; zijn pagina toont dan de knop om de intake te starten."""
+    try:
+        run.start_intakes(load_profile(project))
+    except (OSError, SystemExit) as exc:
+        print(f"De intake van {project} startte niet: {exc}", file=sys.stderr)
+
+
 def create_ticket(form: dict) -> tuple[str, str]:
     """Schrijft een nieuw ticket uit het sjabloon, met het eerstvolgende vrije id. Geeft (foutmelding, adres van
     het ticket) terug."""
@@ -3306,7 +3324,9 @@ def create_ticket(form: dict) -> tuple[str, str]:
             store_ticket_files(project, tid, form.get("_files") or [])
         except (OSError, SystemExit):
             # Het ticket staat er al; nog eens opslaan zou een tweede maken. De pagina ervan meldt het.
+            start_intake_quietly(project)
             return "", ticket_url(project, tid) + "&bijlagen=mislukt"
+        start_intake_quietly(project)
         return "", ticket_url(project, tid)
     return "Er is geen vrij nummer gevonden; probeer het opnieuw.", ""
 
@@ -3378,7 +3398,7 @@ def do_open_questions(form: dict) -> tuple[str, str]:
     if not ticket:
         return "Dit ticket bestaat niet.", ""
     procs, _ = processes(fresh=True)
-    if is_busy(project, ticket["id"], procs) or \
+    if is_busy(project, ticket["id"], procs) or work.intake_running(project, ticket["id"]) or \
             any(p["project"] == project and p["ticket"] == ticket["id"] and p["command"] == "intake" for p in procs):
         return "Er loopt nu een sessie op dit ticket; wacht tot die klaar is.", ""
     current, answers = open_questions(ticket), []
@@ -3389,7 +3409,13 @@ def do_open_questions(form: dict) -> tuple[str, str]:
     if not answers:
         return "Je vulde bij geen enkele vraag die nog open staat een antwoord in.", ""
     answer_open_questions(ticket["path"], answers)
-    if form.get("klaar"):
+    if form.get("opnieuw"):
+        # Nog een ronde: dezelfde sessie van de intake leest de antwoorden en vraagt alleen wat dan nog open is.
+        work.set_header(ticket["path"], "intake", INTAKE_DUE)
+        said = run.start_intakes(load_profile(project))
+        if said and not said.startswith("loopt al"):
+            return f"De antwoorden staan in het ticket, maar de intake {said}.", ""
+    elif form.get("klaar"):
         after = parse_ticket(ticket["path"])
         if not other_problems(after):
             error = set_ready(after)
@@ -3985,6 +4011,8 @@ def do_ask_ticket(form: dict) -> tuple[str, str]:
         return bad or "Tickets voorstellen kan alleen in een gesprek over een epic.", ""
     conv, pid = form.get("gesprek", ""), form.get("voorstel", "")
     error, _ = ask.make_ticket(project, conv, pid)
+    if not error:
+        start_intake_quietly(project)
     return error, ask_url(project, epic, conv) + (f"#v-{quote(pid)}" if not error else "")
 
 
