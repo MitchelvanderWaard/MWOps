@@ -3,6 +3,23 @@
 A thin layer around Claude Code: one session per ticket, a gate that decides, and a test set to measure
 whether a change pays off. Everything is Python without extra packages.
 
+## Installing
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/MitchelvanderWaard/MWOps/main/install.ps1 | iex
+```
+
+On Linux, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MitchelvanderWaard/MWOps/main/install.sh | bash
+```
+
+Both installers ask before they install anything. What each one does, and how to start MWops afterwards, is
+under [Installing on Windows](#installing-on-windows) and [Installing on Linux](#installing-on-linux).
+
 ## Installing on Windows
 
 Open PowerShell and run:
