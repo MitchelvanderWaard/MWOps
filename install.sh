@@ -755,7 +755,7 @@ for window in state.get("windows") or []:
         signed_in="$(claude_sign_in)"
         if [ "$signed_in" = 'no' ]; then
             warn 'Claude Code is not signed in.'
-            if [ "$no_prompt" -eq 0 ] && confirm 'Sign in now? Your browser opens for it.'; then
+            if [ "$no_prompt" -eq 0 ] && confirm 'Sign in now with a Claude plan? Your browser opens for it. (With an API key: answer no.)'; then
                 "$claude" auth login <&3
                 signed_in="$(claude_sign_in)"
             fi
@@ -763,6 +763,7 @@ for window in state.get("windows") or []:
         if [ "$signed_in" = 'no' ]; then
             warn 'MWops will open, but no session can run until Claude Code is signed in. Sign in with:'
             warn '  claude auth login'
+            warn 'With an API key instead of a Claude plan: put it in ~/.bashrc (export ANTHROPIC_API_KEY=...) and open a new terminal.'
             warn 'Run this installer again afterwards to test it.'
         elif [ "$no_claude_test" -eq 1 ]; then
             [ "$signed_in" != 'yes' ] || echo 'Claude Code is signed in.'

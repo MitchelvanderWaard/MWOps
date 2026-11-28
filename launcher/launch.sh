@@ -2,7 +2,8 @@
 # MWops launcher for Linux, stage 2. start.sh calls this after the update, so this file is always
 # the version that was just pulled.
 #
-#   1. Check the tools MWops needs: Python, Git, Claude Code, and that Claude Code is signed in.
+#   1. Check the tools MWops needs: Python, Git, Claude Code, and that Claude Code is signed in
+#      (with a Claude plan, or with an API key from your shell settings).
 #   2. Install new Python packages when requirements.txt changed.
 #   3. With --remote: say which address the other device opens, and say what to do about a firewall.
 #   4. Start the server in this window and open the page in the browser.
@@ -63,6 +64,56 @@ main() {
         fi
     }
 
+    claude_signed_in() {
+        # Prints True or False, or nothing when Claude Code cannot say.
+        timeout -k 2 10 claude auth status --json 2>/dev/null </dev/null | "$PYTHON_PATH" -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("loggedIn"))
+except Exception:
+    pass
+' 2>/dev/null
+    }
+
+    import_shell_environment() {
+        # An API key for Claude Code is usually set in the settings of your own shell (~/.bashrc,
+        # ~/.zshrc). A terminal reads those; a shortcut on the desktop does not, so MWops started
+        # from a shortcut does not see the key. This asks your shell, the way a terminal starts it,
+        # for the variables of Claude Code (ANTHROPIC_... and CLAUDE_CODE_USE_...) and takes over
+        # the ones that are not set here. Values are never shown. Succeeds when it took any over;
+        # their names are in IMPORTED_NAMES.
+        IMPORTED_NAMES=''
+        local shell="${SHELL:-/bin/bash}" entry name seen=0
+        case "${shell##*/}" in bash|zsh) ;; *) return 1 ;; esac
+        command -v "$shell" >/dev/null 2>&1 || return 1
+        while IFS= read -r -d '' entry; do
+            # What the shell settings print themselves comes before the mark and is skipped.
+            if [ "$seen" -eq 0 ]; then
+                case "$entry" in *MWOPS-ENVIRONMENT) seen=1 ;; esac
+                continue
+            fi
+            name="${entry%%=*}"
+            case "$name" in ANTHROPIC_*|CLAUDE_CODE_USE_*) ;; *) continue ;; esac
+            case "$name" in *[!A-Za-z0-9_]*) continue ;; esac
+            [ -z "${!name:-}" ] || continue
+            export "$name=${entry#*=}"
+            IMPORTED_NAMES="${IMPORTED_NAMES:+$IMPORTED_NAMES, }$name"
+        done < <("$PYTHON_PATH" -c '
+# The shell runs as a terminal would start it (-i), but in a session of its own: without that it
+# would take the terminal of this window. Ten seconds at most, then it is stopped with what it started.
+import os, signal, subprocess, sys
+shell = subprocess.Popen([sys.argv[1], "-ic", "printf \"MWOPS-ENVIRONMENT\\0\"; env -0"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+try:
+    out, _ = shell.communicate(timeout=10)
+except subprocess.TimeoutExpired:
+    os.killpg(shell.pid, signal.SIGKILL)
+    out = b""
+sys.stdout.buffer.write(out)
+' "$shell" 2>/dev/null </dev/null)
+        [ -n "$IMPORTED_NAMES" ]
+    }
+
     # --- 1. Tools ------------------------------------------------------------------------------
     case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ -d "$HOME/.local/bin" ] && PATH="$PATH:$HOME/.local/bin" ;; esac
     export PATH
@@ -80,17 +131,20 @@ main() {
         # Only a clear "no" gives a warning: an older Claude Code that cannot say, or no answer
         # within ten seconds, passes in silence.
         local signed_in
-        signed_in="$(timeout -k 2 10 claude auth status --json 2>/dev/null </dev/null | "$PYTHON_PATH" -c '
-import json, sys
-try:
-    print(json.load(sys.stdin).get("loggedIn"))
-except Exception:
-    pass
-' 2>/dev/null)"
+        signed_in="$(claude_signed_in)"
+        if [ "$signed_in" = 'False' ] && import_shell_environment; then
+            signed_in="$(claude_signed_in)"
+            if [ "$signed_in" != 'False' ]; then
+                echo "Claude Code signs in with what your shell settings set ($IMPORTED_NAMES)."
+            fi
+        fi
         if [ "$signed_in" = 'False' ]; then
             echo "${yellow}Claude Code is not signed in. The page opens, but no session can run until it is.${plain}"
-            echo "${yellow}Sign in from another terminal window; MWops can stay open:${plain}"
+            echo "${yellow}With a Claude plan: sign in from another terminal window; MWops can stay open:${plain}"
             echo "${yellow}  claude auth login${plain}"
+            echo "${yellow}With an API key: MWops has to see ANTHROPIC_API_KEY when it starts. Start MWops from a terminal${plain}"
+            echo "${yellow}in which \"claude -p hi\" works, or put the key in ~/.bashrc (export ANTHROPIC_API_KEY=...), and${plain}"
+            echo "${yellow}start MWops again.${plain}"
         fi
     fi
 

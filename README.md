@@ -163,6 +163,13 @@ terminal window or Ctrl+C stops the server. Options go after either form: `mwops
 port, `--no-update` skips the update and `--no-browser` leaves the browser closed. On a computer without a desktop the window shows the address instead
 of opening a browser.
 
+With an API key instead of a Claude plan, Claude Code reads the key from `ANTHROPIC_API_KEY`. A terminal gets
+that variable from your shell settings (`~/.bashrc` or `~/.zshrc`); a shortcut on the desktop does not read those
+files. When Claude Code is not signed in at a start, the launcher therefore asks your shell for the variables of
+Claude Code (the ones that start with `ANTHROPIC_` or `CLAUDE_CODE_USE_`) and uses them for that start. The
+window shows their names, never their values. If it still says that Claude Code is not signed in, start MWops
+from a terminal in which `claude -p hi` works.
+
 ### Remote access on Linux
 
 The installer creates a second shortcut, *MWops (remote)*; without a shortcut, type `mwops --remote view` or
