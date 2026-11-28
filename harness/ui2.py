@@ -1706,21 +1706,21 @@ WORDS = (
     ("t", "Je reactie: antwoorden op de vragen, tags die erbij", "Your reply: answers, tags to add or drop, a different scope"),
     ("x", "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; zijn de tags goed, "
      "druk dan op <b>Start het onderzoek naar de aangevinkte tags</b>. Daarmee stopt de vragenronde; de tags blijven "
-     "zoals ze nu staan.", "You do not have to answer every question. Answer what matters to you and send it; when "
-     "the tags are right, press <b>Research the ticked tags</b>. That ends the questions; the tags stay as they are "
-     "now."),
+     "zoals ze nu staan.", "You do not have to answer every question. To keep talking, write your answers and press "
+     "<b>Reply with my answers</b>. When the tags are right, press <b>Next: research the ticked tags</b>: that ends the questions and starts the "
+     "research with the tags as they are now."),
     ("x", "De sessie heeft geen vragen meer: de tags zijn klaar. Druk op <b>Start het onderzoek naar de aangevinkte "
      "tags</b> om de vragenronde te beëindigen en het onderzoek te beginnen.", "The session has no more questions: "
-     "the tags are ready. Press <b>Research the ticked tags</b> to end the questions and start the research."),
-    ("x", ">Stuur en laat de tags bijwerken</button>", ">Send and update the tags</button>"),
-    ("x", ">Start het onderzoek naar de aangevinkte tags</button>", ">Research the ticked tags</button>"),
-    ("x", ">Stop zonder onderzoek</button>", ">Stop without research</button>"),
+     "the tags are ready. Press <b>Next: research the ticked tags</b> to start the research."),
+    ("x", ">Stuur en laat de tags bijwerken</button>", ">Reply with my answers</button>"),
+    ("x", ">Start het onderzoek naar de aangevinkte tags</button>", ">Next: research the ticked tags</button>"),
+    ("x", ">Stop zonder onderzoek</button>", ">Cancel: no research</button>"),
     ("x", "Het onderzoek starten naar de aangevinkte tags? Elke sessie kost tokens.",
      "Start the research into the ticked tags? Every session costs tokens."),
-    ("x", "Dit gesprek afsluiten zonder onderzoek?", "Close this conversation without research?"),
+    ("x", "Dit gesprek afsluiten zonder onderzoek?", "Cancel? The conversation ends and no research starts."),
     ("x", "Bij starten voor alle tags: ", "When starting all tags: "),
     ("x", " Wat je in het vak schreef gaat bij starten niet mee; stuur het eerst.",
-     " What you typed in the box is not sent when you start; send it first."),
+     " What you typed in the box is not sent with Next; press Reply with my answers first."),
     ("x", ">Het onderzoek is niet af</h2>", ">The research is not finished</h2>"),
     ("x", ">Ga verder met wat nog niet af is</button>", ">Continue with what is not done</button>"),
     # de opzet die na het onderzoek volgt (ui.page_setup)
@@ -1733,7 +1733,7 @@ WORDS = (
      r"op jou: kies de tags op (<a [^>]*>)de pagina van het onderzoek</a> en druk op <b>Start het onderzoek naar de "
      r"aangevinkte tags</b>\.</p>",
      r"<p>Your choice for the setup still stands. It starts by itself after the research, but the research waits "
-     r"for you first: pick the tags on \1the Knowledge page</a> and press <b>Research the ticked tags</b>.</p>"),
+     r"for you first: pick the tags on \1the Knowledge page</a> and press <b>Next: research the ticked tags</b>.</p>"),
     ("r", r"<p>Je keuze voor de opzet staat nog\. Ze start vanzelf na het onderzoek, maar dat is niet af: ga verder op "
      r"(<a [^>]*>)de pagina van het onderzoek</a> met <b>Ga verder met wat nog niet af is</b>\.</p>",
      r"<p>Your choice for the setup still stands. It starts by itself after the research, but that is not "
@@ -1929,21 +1929,20 @@ WORDS = (
      "(another gate, an epic more or less, something in CLAUDE.md)"),
     ("x", "Je hoeft niet alle vragen te beantwoorden. Beantwoord wat voor jou telt en stuur het; is het voorstel "
      "goed, druk dan op <b>Keur goed en laat het schrijven</b>. Daarmee stopt de vragenronde; open vragen blijven "
-     "zoals het voorstel ze nu invult.", "You do not have to answer every question. Answer what matters to you and "
-     "send it; when the proposal is right, press <b>Approve and have it written</b>. That ends the questions; open "
-     "questions stay as the proposal fills them in now."),
+     "zoals het voorstel ze nu invult.", "You do not have to answer every question. To keep talking, write your "
+     "answers and press <b>Reply with my answers</b>. When the proposal is right, press <b>Next: write it and create the epics</b>: that ends the "
+     "questions; open questions stay as the proposal fills them in now."),
     ("x", "De sessie heeft geen vragen meer: het voorstel is klaar. Druk op <b>Keur goed en laat het schrijven</b> "
      "om de vragenronde te beëindigen en de epics te laten aanmaken.", "The session has no more questions: the "
-     "proposal is ready. Press <b>Approve and have it written</b> to end the questions and have the epics "
-     "created."),
-    ("x", ">Stuur en laat het voorstel bijwerken</button>", ">Send and update the proposal</button>"),
-    ("x", ">Keur goed en laat het schrijven</button>", ">Approve and have it written</button>"),
-    ("x", ">Stop zonder iets te schrijven</button>", ">Stop without writing anything</button>"),
+     "proposal is ready. Press <b>Next: write it and create the epics</b>."),
+    ("x", ">Stuur en laat het voorstel bijwerken</button>", ">Reply with my answers</button>"),
+    ("x", ">Keur goed en laat het schrijven</button>", ">Next: write it and create the epics</button>"),
+    ("x", ">Stop zonder iets te schrijven</button>", ">Cancel: write nothing</button>"),
     ("x", "Goedkeuren? De harness schrijft CLAUDE.md, de velden in het profiel en de epics, voor zover ze er nog niet "
      "zijn. Er start geen sessie.", "Approve? The harness writes CLAUDE.md, the profile fields and the epics, as far "
      "as they do not exist yet. No session starts."),
-    ("x", "Stoppen zonder iets te schrijven?", "Stop without writing anything?"),
-    ("p", "Wat je in het vak schreef, gaat bij goedkeuren niet mee", "What you typed in the box is not sent when you approve; send it first."),
+    ("x", "Stoppen zonder iets te schrijven?", "Cancel? The conversation ends and nothing is written."),
+    ("p", "Wat je in het vak schreef, gaat bij goedkeuren niet mee", "What you typed in the box is not sent with Next; press Reply with my answers first."),
     ("x", "Dit start een sessie die het project en het onderzoek leest. Doorgaan?",
      "This starts a session that reads the project and the research. Go on?"),
     ("x", "Dit start een sessie die de blauwdruk en de code leest. Doorgaan?",
